@@ -17,6 +17,7 @@ class OrderMessageResource extends JsonResource
             'sender_type' => $this->sender_type,
             'sender_name' => $this->sender_name,
             'body' => $this->body,
+            'attachment_path' => $this->attachment_path ?? '',
             'created_at' => $this->created_at?->toISOString(),
         ];
     }

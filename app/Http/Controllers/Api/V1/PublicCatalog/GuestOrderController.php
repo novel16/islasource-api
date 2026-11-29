@@ -65,14 +65,21 @@ class GuestOrderController extends Controller
     public function storeMessage(Request $request, string $token): JsonResponse
     {
         $validated = validator(
-            ['body' => is_string($request->input('body')) ? trim($request->input('body')) : $request->input('body')],
-            ['body' => ['required', 'string', 'max:2000']],
+            [
+                'body' => is_string($request->input('body')) ? trim($request->input('body')) : $request->input('body'),
+                'attachment' => $request->file('attachment'),
+            ],
+            [
+                'body' => ['required_without:attachment', 'nullable', 'string', 'max:2000'],
+                'attachment' => OrderService::messageAttachmentRules(),
+            ],
         )->validate();
 
         try {
             return (new OrderMessageResource($this->orders->addGuestMessage(
                 $token,
-                $validated['body'],
+                (string) ($validated['body'] ?? ''),
+                $request->file('attachment'),
             )))->response()->setStatusCode(201);
         } catch (ValidationException $exception) {
             return response()->json([

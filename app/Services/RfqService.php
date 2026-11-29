@@ -11,6 +11,7 @@ use App\Models\Quotation;
 use App\Models\Rfq;
 use App\Models\RfqNote;
 use App\Models\User;
+use App\Support\DeferredMail;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -336,44 +337,33 @@ class RfqService
         $adminUrl = rtrim((string) config('app.admin_url', 'http://localhost:3001'), '/').'/rfqs/'.$rfq->id;
 
         foreach (User::activeAdminEmails() as $adminEmail) {
-            try {
-                Mail::to($adminEmail)->send(new RfqScheduleRespondedAdminMail($rfq, $adminUrl));
-            } catch (Throwable $exception) {
-                Log::error('Failed to send RFQ schedule response email to admin.', [
-                    'rfq_id' => $rfq->id,
-                    'reference' => $rfq->reference,
-                    'admin_email' => $adminEmail,
-                    'exception' => $exception->getMessage(),
-                ]);
-            }
+            DeferredMail::send(
+                $adminEmail,
+                new RfqScheduleRespondedAdminMail($rfq, $adminUrl),
+                'Failed to send RFQ schedule response email to admin.',
+                ['rfq_id' => $rfq->id, 'reference' => $rfq->reference, 'admin_email' => $adminEmail],
+            );
         }
     }
 
     private function notifySubmitted(Rfq $rfq): void
     {
-        try {
-            Mail::to($rfq->customer_email)->send(new RfqReceivedCustomerMail($rfq));
-        } catch (Throwable $exception) {
-            Log::error('Failed to send RFQ confirmation email to customer.', [
-                'rfq_id' => $rfq->id,
-                'reference' => $rfq->reference,
-                'exception' => $exception->getMessage(),
-            ]);
-        }
+        DeferredMail::send(
+            $rfq->customer_email,
+            new RfqReceivedCustomerMail($rfq),
+            'Failed to send RFQ confirmation email to customer.',
+            ['rfq_id' => $rfq->id, 'reference' => $rfq->reference],
+        );
 
         $adminUrl = rtrim((string) config('app.admin_url', 'http://localhost:3001'), '/').'/rfqs/'.$rfq->id;
 
         foreach (User::activeAdminEmails() as $adminEmail) {
-            try {
-                Mail::to($adminEmail)->send(new RfqReceivedAdminMail($rfq, $adminUrl));
-            } catch (Throwable $exception) {
-                Log::error('Failed to send RFQ notification email to admin.', [
-                    'rfq_id' => $rfq->id,
-                    'reference' => $rfq->reference,
-                    'admin_email' => $adminEmail,
-                    'exception' => $exception->getMessage(),
-                ]);
-            }
+            DeferredMail::send(
+                $adminEmail,
+                new RfqReceivedAdminMail($rfq, $adminUrl),
+                'Failed to send RFQ notification email to admin.',
+                ['rfq_id' => $rfq->id, 'reference' => $rfq->reference, 'admin_email' => $adminEmail],
+            );
         }
     }
 }

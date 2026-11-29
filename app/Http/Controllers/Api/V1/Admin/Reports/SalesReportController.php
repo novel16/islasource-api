@@ -131,6 +131,22 @@ class SalesReportController extends Controller
             ];
         }, array_slice($productBuckets, 0, 10));
 
+        $refundQuery = Order::query()->where('payment_status', 'Refunded');
+        if (! empty($validated['from'])) {
+            $startUtc = Carbon::createFromFormat('Y-m-d', $validated['from'], 'Asia/Manila')
+                ->startOfDay()
+                ->utc();
+            $refundQuery->where('refunded_at', '>=', $startUtc);
+        }
+        if (! empty($validated['to'])) {
+            $endUtc = Carbon::createFromFormat('Y-m-d', $validated['to'], 'Asia/Manila')
+                ->endOfDay()
+                ->utc();
+            $refundQuery->where('refunded_at', '<=', $endUtc);
+        }
+        $refundedOrdersCount = (clone $refundQuery)->count();
+        $refundedCentavos = (int) $refundQuery->sum('paid_centavos');
+
         return response()->json([
             'data' => [
                 'summary' => [
@@ -141,6 +157,8 @@ class SalesReportController extends Controller
                     'handling_centavos' => $handling,
                     'delivery_centavos' => $delivery,
                     'net_profit_centavos' => $netProfit,
+                    'refunded_orders_count' => $refundedOrdersCount,
+                    'refunded_centavos' => $refundedCentavos,
                 ],
                 'top_products' => $topProducts,
                 'orders' => $orderRows,

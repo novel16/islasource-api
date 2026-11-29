@@ -34,8 +34,15 @@ class PublicOrderResource extends JsonResource
             'paid_at' => $this->paid_at?->toISOString(),
             'packed_at' => $this->packed_at?->toISOString(),
             'dispatched_at' => $this->dispatched_at?->toISOString(),
+            'dispatch_mode' => $this->dispatch_mode ?? '',
+            'dispatch_reference' => $this->dispatch_reference ?? '',
+            'dispatch_contact' => $this->dispatch_contact ?? '',
+            'dispatch_eta' => $this->dispatch_eta ?? '',
+            'dispatch_photo' => $this->dispatch_photo ?? '',
             'completed_at' => $this->completed_at?->toISOString(),
             'cancelled_at' => $this->cancelled_at?->toISOString(),
+            'refunded_at' => $this->refunded_at?->toISOString(),
+            'refund_reason' => $this->refund_reason ?? '',
             'created_at' => $this->created_at?->toISOString(),
         ];
     }

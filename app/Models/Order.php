@@ -16,7 +16,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'requested_delivery_date', 'confirmed_delivery_date',
     'subtotal_centavos', 'delivery_centavos', 'total_centavos', 'paid_centavos',
     'access_token_hash', 'access_token_encrypted',
-    'paid_at', 'packed_at', 'dispatched_at', 'completed_at', 'cancelled_at', 'cancel_reason',
+    'paid_at', 'packed_at', 'dispatched_at',
+    'dispatch_mode', 'dispatch_reference', 'dispatch_contact', 'dispatch_eta', 'dispatch_photo',
+    'completed_at', 'cancelled_at', 'cancel_reason', 'refunded_at', 'refund_reason',
 ])]
 #[Hidden(['access_token_hash', 'access_token_encrypted'])]
 class Order extends Model
@@ -31,11 +33,19 @@ class Order extends Model
         'Dispatched',
         'Completed',
         'Cancelled',
+        'Refunded',
     ];
 
     public const array PAYMENT_STATUSES = [
         'Unpaid',
         'Paid',
+        'Refunded',
+    ];
+
+    public const array DISPATCH_MODES = [
+        'Ceres Bus Cargo',
+        'Island Trucking',
+        'Bantayan Direct Delivery',
     ];
 
     /** @return array<string, string> */
@@ -53,6 +63,7 @@ class Order extends Model
             'dispatched_at' => 'datetime',
             'completed_at' => 'datetime',
             'cancelled_at' => 'datetime',
+            'refunded_at' => 'datetime',
             'access_token_encrypted' => 'encrypted',
         ];
     }

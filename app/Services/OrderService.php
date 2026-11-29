@@ -11,15 +11,18 @@ use App\Models\OrderMessage;
 use App\Models\OrderPayment;
 use App\Models\Quotation;
 use App\Models\User;
+use App\Support\DeferredMail;
+use Closure;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
-use Throwable;
+use RuntimeException;
 
 class OrderService
 {
@@ -189,14 +192,38 @@ class OrderService
         return $order->refresh()->load(['quotation.items', 'payments', 'messages']);
     }
 
-    public function addAdminMessage(Order $order, User $admin, string $body): OrderMessage
+    /** @return array<int, mixed> */
+    public static function messageAttachmentRules(): array
     {
-        $message = DB::transaction(function () use ($order, $admin, $body): OrderMessage {
+        return [
+            'nullable',
+            'file',
+            'max:5120',
+            function (string $attribute, mixed $value, Closure $fail): void {
+                if (! $value instanceof UploadedFile || ! $value->isValid()) {
+                    $fail('Upload a valid JPG, PNG, or WebP photo up to 5 MB.');
+
+                    return;
+                }
+
+                $info = @getimagesize($value->getRealPath());
+                if ($info === false || ! in_array($info['mime'] ?? '', ['image/jpeg', 'image/png', 'image/webp'], true)) {
+                    $fail('Upload a valid JPG, PNG, or WebP photo up to 5 MB.');
+                }
+            },
+        ];
+    }
+
+    public function addAdminMessage(Order $order, User $admin, string $body, ?UploadedFile $attachment = null): OrderMessage
+    {
+        $storedPath = $attachment !== null ? $this->storeMessageAttachment($attachment) : null;
+
+        $message = DB::transaction(function () use ($order, $admin, $body, $storedPath): OrderMessage {
             $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
 
-            if (in_array($locked->status, ['Completed', 'Cancelled'], true)) {
+            if (in_array($locked->status, ['Completed', 'Cancelled', 'Refunded'], true)) {
                 throw ValidationException::withMessages([
-                    'status' => 'Messaging is closed for completed or cancelled orders.',
+                    'status' => 'Messaging is closed for completed, cancelled, or refunded orders.',
                 ]);
             }
 
@@ -205,27 +232,27 @@ class OrderService
                 'sender_user_id' => $admin->id,
                 'sender_name' => trim($admin->name) !== '' ? trim($admin->name) : 'IslaSource Seafoods',
                 'body' => trim($body),
+                'attachment_path' => $storedPath,
             ]);
         });
 
         $orderUrl = ($this->trackingUrl($order) ?? rtrim((string) config('app.frontend_url', 'http://localhost:3000'), '/')).'#messages';
 
-        try {
-            Mail::to($order->customer_email)->send(new OrderMessageNotificationMail($order, $message, $orderUrl, false));
-        } catch (Throwable $exception) {
-            Log::error('Failed to send order message notification to customer.', [
-                'order_id' => $order->id,
-                'reference' => $order->reference,
-                'exception' => $exception->getMessage(),
-            ]);
-        }
+        DeferredMail::send(
+            $order->customer_email,
+            new OrderMessageNotificationMail($order, $message, $orderUrl, false),
+            'Failed to send order message notification to customer.',
+            ['order_id' => $order->id, 'reference' => $order->reference],
+        );
 
         return $message;
     }
 
-    public function addGuestMessage(string $token, string $body): OrderMessage
+    public function addGuestMessage(string $token, string $body, ?UploadedFile $attachment = null): OrderMessage
     {
-        $result = DB::transaction(function () use ($token, $body): array {
+        $storedPath = $attachment !== null ? $this->storeMessageAttachment($attachment) : null;
+
+        $result = DB::transaction(function () use ($token, $body, $storedPath): array {
             $locked = Order::query()
                 ->where('access_token_hash', hash('sha256', $token))
                 ->lockForUpdate()
@@ -235,9 +262,9 @@ class OrderService
                 throw (new ModelNotFoundException)->setModel(Order::class);
             }
 
-            if (in_array($locked->status, ['Completed', 'Cancelled'], true)) {
+            if (in_array($locked->status, ['Completed', 'Cancelled', 'Refunded'], true)) {
                 throw ValidationException::withMessages([
-                    'status' => 'Messaging is closed for completed or cancelled orders.',
+                    'status' => 'Messaging is closed for completed, cancelled, or refunded orders.',
                 ]);
             }
 
@@ -246,6 +273,7 @@ class OrderService
                 'sender_user_id' => null,
                 'sender_name' => $locked->customer_name,
                 'body' => trim($body),
+                'attachment_path' => $storedPath,
             ]);
 
             return ['order' => $locked, 'message' => $message];
@@ -259,16 +287,12 @@ class OrderService
         $adminUrl = rtrim((string) config('app.admin_url', 'http://localhost:3001'), '/').'/orders/'.$order->id.'#messages';
 
         foreach (User::activeAdminEmails() as $adminEmail) {
-            try {
-                Mail::to($adminEmail)->send(new OrderMessageNotificationMail($order, $message, $adminUrl, true));
-            } catch (Throwable $exception) {
-                Log::error('Failed to send order message notification to admin.', [
-                    'order_id' => $order->id,
-                    'reference' => $order->reference,
-                    'admin_email' => $adminEmail,
-                    'exception' => $exception->getMessage(),
-                ]);
-            }
+            DeferredMail::send(
+                $adminEmail,
+                new OrderMessageNotificationMail($order, $message, $adminUrl, true),
+                'Failed to send order message notification to admin.',
+                ['order_id' => $order->id, 'reference' => $order->reference, 'admin_email' => $adminEmail],
+            );
         }
 
         return $message;
@@ -341,13 +365,14 @@ class OrderService
         }
     }
 
-    public function updateStatus(Order $order, string $nextStatus, ?string $cancelReason = null): Order
+    /** @param array<string, mixed> $attributes */
+    public function updateStatus(Order $order, string $nextStatus, ?string $cancelReason = null, array $attributes = []): Order
     {
-        $transitioned = DB::transaction(function () use ($order, $nextStatus, $cancelReason): Order {
+        $transitioned = DB::transaction(function () use ($order, $nextStatus, $cancelReason, $attributes): Order {
             $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
 
             if ($nextStatus === 'Cancelled') {
-                if ($locked->payment_status === 'Paid') {
+                if ($locked->payment_status !== 'Unpaid') {
                     throw ValidationException::withMessages([
                         'status' => 'Paid orders cannot be cancelled directly.',
                     ]);
@@ -363,6 +388,30 @@ class OrderService
                     'status' => 'Cancelled',
                     'cancelled_at' => now(),
                     'cancel_reason' => ($cancelReason ?? '') === '' ? null : trim($cancelReason),
+                ])->save();
+
+                return $locked->refresh()->load(['quotation.items', 'rfq', 'payments', 'messages']);
+            }
+
+            if ($nextStatus === 'Refunded') {
+                if ($locked->payment_status !== 'Paid' || in_array($locked->status, ['Completed', 'Refunded'], true)) {
+                    throw ValidationException::withMessages([
+                        'status' => 'Only active paid orders can be marked as refunded.',
+                    ]);
+                }
+
+                $reason = trim((string) ($attributes['refund_reason'] ?? ''));
+                if ($reason === '') {
+                    throw ValidationException::withMessages([
+                        'refund_reason' => 'Enter a refund reason or reference.',
+                    ]);
+                }
+
+                $locked->fill([
+                    'status' => 'Refunded',
+                    'payment_status' => 'Refunded',
+                    'refunded_at' => now(),
+                    'refund_reason' => $reason,
                 ])->save();
 
                 return $locked->refresh()->load(['quotation.items', 'rfq', 'payments', 'messages']);
@@ -392,15 +441,26 @@ class OrderService
                 'Completed' => 'completed_at',
             };
 
-            $locked->fill([
+            $updates = [
                 'status' => $nextStatus,
                 $timestampField => now(),
-            ])->save();
+            ];
+
+            if ($nextStatus === 'Dispatched') {
+                foreach (['dispatch_mode', 'dispatch_reference', 'dispatch_contact', 'dispatch_eta', 'dispatch_photo'] as $field) {
+                    if (array_key_exists($field, $attributes)) {
+                        $val = is_string($attributes[$field]) ? trim($attributes[$field]) : null;
+                        $updates[$field] = $val === '' ? null : $val;
+                    }
+                }
+            }
+
+            $locked->fill($updates)->save();
 
             return $locked->refresh()->load(['quotation.items', 'rfq', 'payments', 'messages']);
         });
 
-        if (in_array($transitioned->status, ['Packed', 'Dispatched', 'Completed'], true)) {
+        if (in_array($transitioned->status, ['Packed', 'Dispatched', 'Completed', 'Refunded'], true)) {
             $this->notifyStatusUpdated($transitioned);
         }
 
@@ -499,33 +559,46 @@ class OrderService
         return null;
     }
 
+    private function storeMessageAttachment(UploadedFile $file): string
+    {
+        $info = @getimagesize($file->getRealPath());
+        $ext = match ($info['mime'] ?? '') {
+            'image/jpeg' => 'jpg',
+            'image/png' => 'png',
+            'image/webp' => 'webp',
+            default => throw new RuntimeException('Unsupported message attachment MIME type.'),
+        };
+
+        $filename = Str::random(40).'.'.$ext;
+        $stored = Storage::disk('public')->putFileAs('order-messages', $file, $filename);
+
+        if ($stored === false) {
+            throw new RuntimeException('Could not store order message attachment.');
+        }
+
+        return '/storage/'.$stored;
+    }
+
     private function notifyPaid(Order $order): void
     {
         $orderUrl = $this->trackingUrl($order) ?? rtrim((string) config('app.frontend_url', 'http://localhost:3000'), '/');
 
-        try {
-            Mail::to($order->customer_email)->send(new OrderPaidCustomerMail($order, $orderUrl));
-        } catch (Throwable $exception) {
-            Log::error('Failed to send order payment receipt email to customer.', [
-                'order_id' => $order->id,
-                'reference' => $order->reference,
-                'exception' => $exception->getMessage(),
-            ]);
-        }
+        DeferredMail::send(
+            $order->customer_email,
+            new OrderPaidCustomerMail($order, $orderUrl),
+            'Failed to send order payment receipt email to customer.',
+            ['order_id' => $order->id, 'reference' => $order->reference],
+        );
 
         $adminUrl = rtrim((string) config('app.admin_url', 'http://localhost:3001'), '/').'/orders/'.$order->id;
 
         foreach (User::activeAdminEmails() as $adminEmail) {
-            try {
-                Mail::to($adminEmail)->send(new OrderPaidAdminMail($order, $adminUrl));
-            } catch (Throwable $exception) {
-                Log::error('Failed to send order paid notification to admin.', [
-                    'order_id' => $order->id,
-                    'reference' => $order->reference,
-                    'admin_email' => $adminEmail,
-                    'exception' => $exception->getMessage(),
-                ]);
-            }
+            DeferredMail::send(
+                $adminEmail,
+                new OrderPaidAdminMail($order, $adminUrl),
+                'Failed to send order paid notification to admin.',
+                ['order_id' => $order->id, 'reference' => $order->reference, 'admin_email' => $adminEmail],
+            );
         }
     }
 
@@ -533,15 +606,11 @@ class OrderService
     {
         $orderUrl = $this->trackingUrl($order) ?? rtrim((string) config('app.frontend_url', 'http://localhost:3000'), '/');
 
-        try {
-            Mail::to($order->customer_email)->send(new OrderStatusUpdatedMail($order, $orderUrl));
-        } catch (Throwable $exception) {
-            Log::error('Failed to send order status email to customer.', [
-                'order_id' => $order->id,
-                'reference' => $order->reference,
-                'status' => $order->status,
-                'exception' => $exception->getMessage(),
-            ]);
-        }
+        DeferredMail::send(
+            $order->customer_email,
+            new OrderStatusUpdatedMail($order, $orderUrl),
+            'Failed to send order status email to customer.',
+            ['order_id' => $order->id, 'reference' => $order->reference, 'status' => $order->status],
+        );
     }
 }

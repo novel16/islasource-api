@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\Admin\Auth\AuthController;
 use App\Http\Controllers\Api\V1\Admin\Auth\TokenController;
+use App\Http\Controllers\Api\V1\Admin\Blog\BlogPostController as AdminBlogPostController;
 use App\Http\Controllers\Api\V1\Admin\Orders\OrderController as AdminOrderController;
 use App\Http\Controllers\Api\V1\Admin\Products\ProductController;
 use App\Http\Controllers\Api\V1\Admin\Products\ProductImageController;
@@ -12,6 +13,7 @@ use App\Http\Controllers\Api\V1\Admin\Settings\SiteSettingController;
 use App\Http\Controllers\Api\V1\PublicCatalog\GuestOrderController;
 use App\Http\Controllers\Api\V1\PublicCatalog\GuestQuotationController;
 use App\Http\Controllers\Api\V1\PublicCatalog\GuestRfqController;
+use App\Http\Controllers\Api\V1\PublicCatalog\PublicBlogPostController;
 use App\Http\Controllers\Api\V1\PublicCatalog\PublicProductController;
 use App\Http\Controllers\Api\V1\PublicCatalog\PublicSiteSettingController;
 use App\Http\Controllers\Api\V1\Webhooks\PayMongoWebhookController;
@@ -48,6 +50,10 @@ Route::prefix('v1')->name('api.v1.')
             ->middleware('throttle:public-catalog')->name('seafood.index');
         Route::get('/seafood/{slug}', [PublicProductController::class, 'show'])
             ->where('slug', '[a-z0-9-]+')->middleware('throttle:public-catalog')->name('seafood.show');
+        Route::get('/blog', [PublicBlogPostController::class, 'index'])
+            ->middleware('throttle:public-catalog')->name('blog.index');
+        Route::get('/blog/{slug}', [PublicBlogPostController::class, 'show'])
+            ->where('slug', '[a-z0-9-]+')->middleware('throttle:public-catalog')->name('blog.show');
         Route::post('/quote-requests/send-code', [GuestRfqController::class, 'sendCode'])
             ->middleware([PreventAuthResponseCaching::class, 'throttle:quote-otp'])->name('quote-requests.send-code');
         Route::post('/quote-requests', [GuestRfqController::class, 'store'])
@@ -88,6 +94,11 @@ Route::prefix('v1/admin')->name('api.v1.admin.')
             ->whereNumber('archivedProduct')->name('products.restore');
         Route::post('/product-images', [ProductImageController::class, 'store'])
             ->middleware('throttle:admin-heavy')->name('product-images.store');
+        Route::get('/blog-posts', [AdminBlogPostController::class, 'index'])->name('blog-posts.index');
+        Route::post('/blog-posts', [AdminBlogPostController::class, 'store'])->name('blog-posts.store');
+        Route::get('/blog-posts/{blogPost}', [AdminBlogPostController::class, 'show'])->whereNumber('blogPost')->name('blog-posts.show');
+        Route::patch('/blog-posts/{blogPost}', [AdminBlogPostController::class, 'update'])->whereNumber('blogPost')->name('blog-posts.update');
+        Route::delete('/blog-posts/{blogPost}', [AdminBlogPostController::class, 'destroy'])->whereNumber('blogPost')->name('blog-posts.destroy');
         Route::get('/rfqs', [AdminRfqController::class, 'index'])->name('rfqs.index');
         Route::get('/rfqs/{rfq}', [AdminRfqController::class, 'show'])->whereNumber('rfq')->name('rfqs.show');
         Route::patch('/rfqs/{rfq}', [AdminRfqController::class, 'update'])->whereNumber('rfq')->name('rfqs.update');

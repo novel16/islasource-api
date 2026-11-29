@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'sender_user_id',
     'sender_name',
     'body',
+    'attachment_path',
 ])]
 class OrderMessage extends Model
 {

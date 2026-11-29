@@ -37,6 +37,7 @@ class OrderController extends Controller
             $order,
             $validated['status'],
             $validated['cancel_reason'] ?? null,
+            $validated,
         ));
     }
 
@@ -44,14 +45,21 @@ class OrderController extends Controller
     {
         abort_unless($request->user()?->can('update', $order) ?? false, 403);
         $validated = validator(
-            ['body' => is_string($request->input('body')) ? trim($request->input('body')) : $request->input('body')],
-            ['body' => ['required', 'string', 'max:2000']],
+            [
+                'body' => is_string($request->input('body')) ? trim($request->input('body')) : $request->input('body'),
+                'attachment' => $request->file('attachment'),
+            ],
+            [
+                'body' => ['required_without:attachment', 'nullable', 'string', 'max:2000'],
+                'attachment' => OrderService::messageAttachmentRules(),
+            ],
         )->validate();
 
         return (new OrderMessageResource($this->orders->addAdminMessage(
             $order,
             $request->user(),
-            $validated['body'],
+            (string) ($validated['body'] ?? ''),
+            $request->file('attachment'),
         )))->response()->setStatusCode(201);
     }
 }
