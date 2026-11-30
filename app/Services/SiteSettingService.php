@@ -43,6 +43,7 @@ class SiteSettingService
             'default_cebu_delivery_centavos' => 0,
             'default_validity_hours' => Quotation::DEFAULT_VALIDITY_HOURS,
             'default_quotation_terms' => Quotation::DEFAULT_TERMS,
+            'ai_assistant_enabled' => true,
             'homepage' => [
                 'advisory_enabled' => false,
                 'advisory_text' => '',
@@ -170,6 +171,7 @@ class SiteSettingService
 
         $merged['island_min_kg'] = $this->cleanNumber($merged['island_min_kg']);
         $merged['cebu_min_kg'] = $this->cleanNumber($merged['cebu_min_kg']);
+        $merged['ai_assistant_enabled'] = (bool) ($merged['ai_assistant_enabled'] ?? true);
 
         return $merged;
     }
@@ -186,6 +188,7 @@ class SiteSettingService
             'business_address' => $all['business_address'],
             'island_min_kg' => $all['island_min_kg'],
             'cebu_min_kg' => $all['cebu_min_kg'],
+            'ai_assistant_enabled' => (bool) $all['ai_assistant_enabled'],
             'homepage' => $all['homepage'],
             'terms_sections' => $all['terms_sections'],
         ];
@@ -256,6 +259,7 @@ class SiteSettingService
             'default_cebu_delivery_centavos' => ['required', 'integer', 'min:0', 'max:50000000'],
             'default_validity_hours' => ['required', 'integer', 'min:1', 'max:720'],
             'default_quotation_terms' => ['required', 'string', 'max:1000'],
+            'ai_assistant_enabled' => ['sometimes', 'boolean'],
             'homepage' => ['required', 'array'],
             'homepage.advisory_enabled' => ['required', 'boolean'],
             'homepage.advisory_text' => ['present', 'nullable', 'string', 'max:300'],
@@ -316,6 +320,9 @@ class SiteSettingService
             'default_cebu_delivery_centavos' => (int) $validated['default_cebu_delivery_centavos'],
             'default_validity_hours' => (int) $validated['default_validity_hours'],
             'default_quotation_terms' => trim((string) $validated['default_quotation_terms']),
+            'ai_assistant_enabled' => array_key_exists('ai_assistant_enabled', $validated)
+                ? (bool) $validated['ai_assistant_enabled']
+                : (bool) ($this->all()['ai_assistant_enabled'] ?? true),
             'homepage' => [
                 'advisory_enabled' => (bool) $validated['homepage']['advisory_enabled'],
                 'advisory_text' => trim((string) ($validated['homepage']['advisory_text'] ?? '')),

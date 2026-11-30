@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\V1\Admin\Reports\SalesReportController;
 use App\Http\Controllers\Api\V1\Admin\Reviews\OrderReviewController as AdminOrderReviewController;
 use App\Http\Controllers\Api\V1\Admin\Rfqs\RfqController as AdminRfqController;
 use App\Http\Controllers\Api\V1\Admin\Settings\SiteSettingController;
+use App\Http\Controllers\Api\V1\PublicCatalog\AssistantChatController;
 use App\Http\Controllers\Api\V1\PublicCatalog\GuestOrderController;
 use App\Http\Controllers\Api\V1\PublicCatalog\GuestQuotationController;
 use App\Http\Controllers\Api\V1\PublicCatalog\GuestRfqController;
@@ -47,6 +48,8 @@ Route::prefix('v1')->name('api.v1.')
     ->group(function (): void {
         Route::get('/site-settings', [PublicSiteSettingController::class, 'show'])
             ->middleware('throttle:public-catalog')->name('site-settings.show');
+        Route::post('/assistant/chat', AssistantChatController::class)
+            ->middleware([PreventAuthResponseCaching::class, 'throttle:assistant-chat'])->name('assistant.chat');
         Route::get('/seafood', [PublicProductController::class, 'index'])
             ->middleware('throttle:public-catalog')->name('seafood.index');
         Route::get('/seafood/{slug}', [PublicProductController::class, 'show'])

@@ -81,5 +81,7 @@ class AppServiceProvider extends ServiceProvider
         ));
 
         RateLimiter::for('paymongo-webhook', fn (Request $request): Limit => Limit::perMinute(120)->by('ip:'.$request->ip()));
+
+        RateLimiter::for('assistant-chat', fn (Request $request): Limit => Limit::perMinute(12)->by('ip:'.$request->ip()));
     }
 }
