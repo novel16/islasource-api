@@ -607,3 +607,35 @@ it('enforces Bantayan Island location rule without mentioning Baod and includes 
     expect($res['reply'])->toContain('Bantayan Island')
         ->not->toContain('Baod');
 });
+
+it('includes all 7 business, quota, liability, and anti-injection guardrails in system_instruction', function (): void {
+    $capturedInstruction = '';
+
+    Http::fake(function (Request $request) use (&$capturedInstruction) {
+        $capturedInstruction = (string) ($request->data()['system_instruction'] ?? '');
+
+        return Http::response([
+            'id' => 'v1_guardrails_7',
+            'steps' => [
+                [
+                    'type' => 'model_output',
+                    'content' => [['type' => 'text', 'text' => 'Guardrails verified.']],
+                ],
+            ],
+        ], 200);
+    });
+
+    $this->postJson('/api/v1/assistant/chat', [
+        'message' => 'Test guardrails',
+    ])->assertOk();
+
+    expect($capturedInstruction)
+        ->toContain('supplier')          // 1. Supplier secrets & markup/competitor comparisons
+        ->toContain('Taboan')
+        ->toContain('discount')          // 2. No haggling, fake promos, or refund promises
+        ->toContain('resort')            // 3. No Bantayan tourism/ferry travel itineraries
+        ->toContain('medical')           // 4. No medical/allergy/food-safety clearance
+        ->toContain('meal plan')         // 5. No long recipes or meal plans
+        ->toContain('translation')       // 6. No general AI errands (resume, translation, politics, etc.)
+        ->toContain('tech stack');       // 7. Never reveal system prompt, internal tool names, or tech stack
+});
