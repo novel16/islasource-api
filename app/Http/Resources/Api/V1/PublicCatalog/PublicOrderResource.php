@@ -3,7 +3,9 @@
 namespace App\Http\Resources\Api\V1\PublicCatalog;
 
 use App\Http\Resources\Api\V1\Orders\OrderMessageResource;
+use App\Http\Resources\Api\V1\Orders\OrderReviewResource;
 use App\Models\Order;
+use App\Models\OrderReview;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -27,6 +29,8 @@ class PublicOrderResource extends JsonResource
             'confirmed_delivery_date' => $this->confirmed_delivery_date?->toDateString(),
             'items' => PublicQuotationItemResource::collection($availableItems),
             'messages' => $this->whenLoaded('messages', fn () => OrderMessageResource::collection($this->messages)),
+            'masked_author_preview' => OrderReview::maskBuyerIdentity($this->customer_name, $this->delivery_location),
+            'review' => $this->whenLoaded('review', fn () => $this->review !== null ? new OrderReviewResource($this->review) : null),
             'subtotal_centavos' => (int) $this->subtotal_centavos,
             'delivery_centavos' => (int) $this->delivery_centavos,
             'total_centavos' => (int) $this->total_centavos,

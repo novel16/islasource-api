@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\OrderReviewItem;
 use App\Models\Product;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -9,12 +10,17 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 
 class PublicCatalogService
 {
+    public const int REVIEWS_PER_PAGE = 5;
+
     /** @param array<string, mixed> $filters
      * @return LengthAwarePaginator<int, Product>
      */
     public function paginatePublished(array $filters): LengthAwarePaginator
     {
-        $query = Product::query()->where('status', 'Published');
+        $query = Product::query()
+            ->where('status', 'Published')
+            ->withCount(['publishedReviewItems as reviews_count'])
+            ->withAvg(['publishedReviewItems as rating_avg'], 'rating');
         $search = $filters['search'] ?? null;
 
         if ($search !== null && $search !== '') {
@@ -55,6 +61,8 @@ class PublicCatalogService
                 $query->where('slug', $slug)
                     ->orWhereHas('slugs', fn (Builder $slugs): Builder => $slugs->where('slug', $slug));
             })
+            ->withCount(['publishedReviewItems as reviews_count'])
+            ->withAvg(['publishedReviewItems as rating_avg'], 'rating')
             ->with(['slugs', 'galleryImages'])
             ->first();
 
@@ -63,5 +71,40 @@ class PublicCatalogService
         }
 
         return $product;
+    }
+
+    /** @return LengthAwarePaginator<int, OrderReviewItem> */
+    public function paginatePublishedReviews(Product $product, int $page = 1, int $perPage = self::REVIEWS_PER_PAGE): LengthAwarePaginator
+    {
+        return OrderReviewItem::query()
+            ->select('order_review_items.*')
+            ->join('order_reviews', 'order_reviews.id', '=', 'order_review_items.order_review_id')
+            ->where('order_review_items.product_id', $product->id)
+            ->where('order_reviews.status', 'Published')
+            ->with('review')
+            ->orderByDesc('order_reviews.published_at')
+            ->orderByDesc('order_review_items.id')
+            ->paginate($perPage, ['order_review_items.*'], 'page', $page);
+    }
+
+    /** @return array{service_avg: ?float, packing_avg: ?float} */
+    public function publishedReviewAverages(Product $product): array
+    {
+        $row = OrderReviewItem::query()
+            ->join('order_reviews', 'order_reviews.id', '=', 'order_review_items.order_review_id')
+            ->where('order_review_items.product_id', $product->id)
+            ->where('order_reviews.status', 'Published')
+            ->selectRaw('COUNT(*) as aggregate_count, AVG(order_reviews.service_rating) as service_avg, AVG(order_reviews.packing_rating) as packing_avg')
+            ->first();
+
+        $count = (int) ($row?->aggregate_count ?? 0);
+        if ($count === 0) {
+            return ['service_avg' => null, 'packing_avg' => null];
+        }
+
+        return [
+            'service_avg' => $row?->service_avg !== null ? round((float) $row->service_avg, 1) : null,
+            'packing_avg' => $row?->packing_avg !== null ? round((float) $row->packing_avg, 1) : null,
+        ];
     }
 }

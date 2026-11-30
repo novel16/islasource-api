@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\V1\Admin\Products\ProductController;
 use App\Http\Controllers\Api\V1\Admin\Products\ProductImageController;
 use App\Http\Controllers\Api\V1\Admin\Quotations\QuotationController as AdminQuotationController;
 use App\Http\Controllers\Api\V1\Admin\Reports\SalesReportController;
+use App\Http\Controllers\Api\V1\Admin\Reviews\OrderReviewController as AdminOrderReviewController;
 use App\Http\Controllers\Api\V1\Admin\Rfqs\RfqController as AdminRfqController;
 use App\Http\Controllers\Api\V1\Admin\Settings\SiteSettingController;
 use App\Http\Controllers\Api\V1\PublicCatalog\GuestOrderController;
@@ -50,6 +51,8 @@ Route::prefix('v1')->name('api.v1.')
             ->middleware('throttle:public-catalog')->name('seafood.index');
         Route::get('/seafood/{slug}', [PublicProductController::class, 'show'])
             ->where('slug', '[a-z0-9-]+')->middleware('throttle:public-catalog')->name('seafood.show');
+        Route::get('/seafood/{slug}/reviews', [PublicProductController::class, 'reviews'])
+            ->where('slug', '[a-z0-9-]+')->middleware('throttle:public-catalog')->name('seafood.reviews');
         Route::get('/blog', [PublicBlogPostController::class, 'index'])
             ->middleware('throttle:public-catalog')->name('blog.index');
         Route::get('/blog/{slug}', [PublicBlogPostController::class, 'show'])
@@ -77,6 +80,10 @@ Route::prefix('v1')->name('api.v1.')
                 ->where('token', '[A-Za-z0-9]{64}')->middleware('throttle:guest-action')->name('orders.verify-payment');
             Route::post('/orders/{token}/messages', [GuestOrderController::class, 'storeMessage'])
                 ->where('token', '[A-Za-z0-9]{64}')->middleware('throttle:guest-action')->name('orders.messages.store');
+            Route::post('/orders/{token}/receive', [GuestOrderController::class, 'confirmReceived'])
+                ->where('token', '[A-Za-z0-9]{64}')->middleware('throttle:guest-action')->name('orders.receive');
+            Route::post('/orders/{token}/review', [GuestOrderController::class, 'storeReview'])
+                ->where('token', '[A-Za-z0-9]{64}')->middleware('throttle:guest-action')->name('orders.review.store');
         });
         Route::post('/webhooks/paymongo', [PayMongoWebhookController::class, 'handle'])
             ->middleware('throttle:paymongo-webhook')->name('webhooks.paymongo');
@@ -121,6 +128,9 @@ Route::prefix('v1/admin')->name('api.v1.admin.')
         Route::patch('/orders/{order}', [AdminOrderController::class, 'update'])->whereNumber('order')->name('orders.update');
         Route::post('/orders/{order}/messages', [AdminOrderController::class, 'storeMessage'])
             ->whereNumber('order')->middleware('throttle:admin-heavy')->name('orders.messages.store');
+        Route::get('/reviews', [AdminOrderReviewController::class, 'index'])->name('reviews.index');
+        Route::patch('/reviews/{orderReview}', [AdminOrderReviewController::class, 'update'])
+            ->whereNumber('orderReview')->name('reviews.update');
         Route::get('/reports/sales', SalesReportController::class)->name('reports.sales');
         Route::get('/settings', [SiteSettingController::class, 'show'])->name('settings.show');
         Route::put('/settings', [SiteSettingController::class, 'update'])->name('settings.update');

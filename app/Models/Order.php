@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 #[Fillable([
     'quotation_id', 'rfq_id', 'reference', 'status', 'payment_status',
@@ -90,5 +91,11 @@ class Order extends Model
     public function messages(): HasMany
     {
         return $this->hasMany(OrderMessage::class)->orderBy('id');
+    }
+
+    /** @return HasOne<OrderReview, $this> */
+    public function review(): HasOne
+    {
+        return $this->hasOne(OrderReview::class);
     }
 }

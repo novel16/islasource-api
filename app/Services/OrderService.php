@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Mail\OrderAdminAlertMail;
 use App\Mail\OrderMessageNotificationMail;
 use App\Mail\OrderPaidAdminMail;
 use App\Mail\OrderPaidCustomerMail;
@@ -9,7 +10,10 @@ use App\Mail\OrderStatusUpdatedMail;
 use App\Models\Order;
 use App\Models\OrderMessage;
 use App\Models\OrderPayment;
+use App\Models\OrderReview;
+use App\Models\Product;
 use App\Models\Quotation;
+use App\Models\QuotationItem;
 use App\Models\User;
 use App\Support\DeferredMail;
 use Closure;
@@ -112,7 +116,7 @@ class OrderService
     public function findForGuest(string $token): Order
     {
         $order = Order::query()
-            ->with(['quotation.items', 'payments', 'messages'])
+            ->with(['quotation.items', 'payments', 'messages', 'review.items'])
             ->where('access_token_hash', hash('sha256', $token))
             ->first();
 
@@ -296,6 +300,128 @@ class OrderService
         }
 
         return $message;
+    }
+
+    public function confirmGuestOrderReceived(string $token): Order
+    {
+        $order = DB::transaction(function () use ($token): Order {
+            $locked = Order::query()
+                ->where('access_token_hash', hash('sha256', $token))
+                ->lockForUpdate()
+                ->first();
+
+            if ($locked === null) {
+                throw (new ModelNotFoundException)->setModel(Order::class);
+            }
+
+            if ($locked->payment_status !== 'Paid' || $locked->status !== 'Dispatched') {
+                throw ValidationException::withMessages([
+                    'status' => 'Only dispatched orders can be confirmed received.',
+                ]);
+            }
+
+            $locked->fill([
+                'status' => 'Completed',
+                'completed_at' => now(),
+            ])->save();
+
+            return $locked->refresh()->load(['quotation.items', 'payments', 'messages', 'review.items']);
+        });
+
+        $adminUrl = rtrim((string) config('app.admin_url', 'http://localhost:3001'), '/').'/orders/'.$order->id;
+
+        foreach (User::activeAdminEmails() as $adminEmail) {
+            DeferredMail::send(
+                $adminEmail,
+                new OrderAdminAlertMail($order, $adminUrl, 'received'),
+                'Failed to send order received alert to admin.',
+                ['order_id' => $order->id, 'reference' => $order->reference, 'admin_email' => $adminEmail],
+            );
+        }
+
+        return $order;
+    }
+
+    /** @param array<string, mixed> $validated */
+    public function submitGuestReview(string $token, array $validated, ?UploadedFile $photo = null): OrderReview
+    {
+        $storedPhoto = $photo !== null ? $this->storeRasterAttachment($photo, 'order-reviews') : null;
+
+        $result = DB::transaction(function () use ($token, $validated, $storedPhoto): array {
+            $locked = Order::query()
+                ->with(['quotation.items.rfqItem'])
+                ->where('access_token_hash', hash('sha256', $token))
+                ->lockForUpdate()
+                ->first();
+
+            if ($locked === null) {
+                throw (new ModelNotFoundException)->setModel(Order::class);
+            }
+
+            if ($locked->status !== 'Completed') {
+                throw ValidationException::withMessages([
+                    'status' => 'Reviews can only be submitted once your order is completed.',
+                ]);
+            }
+
+            if ($locked->review()->exists()) {
+                throw ValidationException::withMessages([
+                    'order' => 'A review has already been submitted for this order.',
+                ]);
+            }
+
+            $submittedByItem = collect($validated['items'] ?? [])
+                ->mapWithKeys(static fn (array $row): array => [(int) $row['quotation_item_id'] => (int) $row['rating']]);
+
+            $review = $locked->review()->create([
+                'status' => 'Pending',
+                'service_rating' => (int) $validated['service_rating'],
+                'packing_rating' => (int) $validated['packing_rating'],
+                'comment' => trim((string) $validated['comment']),
+                'photo_path' => $storedPhoto,
+                'masked_author' => OrderReview::maskBuyerIdentity($locked->customer_name, $locked->delivery_location),
+            ]);
+
+            $availableItems = $locked->quotation->items->where('is_available', true)->values();
+            foreach ($availableItems as $qItem) {
+                /** @var QuotationItem $qItem */
+                $rating = (int) ($submittedByItem->get($qItem->id) ?? 5);
+                $rating = max(1, min(5, $rating));
+
+                $productId = $qItem->rfqItem?->product_id;
+                if ($productId === null) {
+                    $matchedId = Product::withTrashed()->where('name', $qItem->product_name)->value('id');
+                    $productId = $matchedId !== null ? (int) $matchedId : null;
+                }
+
+                $review->items()->create([
+                    'quotation_item_id' => $qItem->id,
+                    'product_id' => $productId,
+                    'product_name' => $qItem->product_name,
+                    'rating' => $rating,
+                ]);
+            }
+
+            return ['order' => $locked, 'review' => $review->load(['items', 'order'])];
+        });
+
+        /** @var Order $order */
+        $order = $result['order'];
+        /** @var OrderReview $review */
+        $review = $result['review'];
+
+        $adminUrl = rtrim((string) config('app.admin_url', 'http://localhost:3001'), '/').'/reviews';
+
+        foreach (User::activeAdminEmails() as $adminEmail) {
+            DeferredMail::send(
+                $adminEmail,
+                new OrderAdminAlertMail($order, $adminUrl, 'review', $review),
+                'Failed to send new review alert to admin.',
+                ['order_id' => $order->id, 'review_id' => $review->id, 'admin_email' => $adminEmail],
+            );
+        }
+
+        return $review;
     }
 
     /** @param array<string, mixed> $payload */
@@ -561,19 +687,24 @@ class OrderService
 
     private function storeMessageAttachment(UploadedFile $file): string
     {
+        return $this->storeRasterAttachment($file, 'order-messages');
+    }
+
+    private function storeRasterAttachment(UploadedFile $file, string $directory): string
+    {
         $info = @getimagesize($file->getRealPath());
         $ext = match ($info['mime'] ?? '') {
             'image/jpeg' => 'jpg',
             'image/png' => 'png',
             'image/webp' => 'webp',
-            default => throw new RuntimeException('Unsupported message attachment MIME type.'),
+            default => throw new RuntimeException('Unsupported attachment MIME type.'),
         };
 
         $filename = Str::random(40).'.'.$ext;
-        $stored = Storage::disk('public')->putFileAs('order-messages', $file, $filename);
+        $stored = Storage::disk('public')->putFileAs($directory, $file, $filename);
 
         if ($stored === false) {
-            throw new RuntimeException('Could not store order message attachment.');
+            throw new RuntimeException('Could not store uploaded attachment.');
         }
 
         return '/storage/'.$stored;

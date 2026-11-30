@@ -23,7 +23,7 @@
                     @elseif($order->status === 'Dispatched')
                         Your seafood order is on its way to <strong>{{ $order->delivery_location }}</strong>.
                     @elseif($order->status === 'Completed')
-                        Your seafood order has been marked delivered and completed. Thank you for ordering from IslaSource Seafoods!
+                        Your seafood order has been marked delivered and completed. Thank you for ordering from IslaSource Seafoods! Open your order link below anytime to leave a verified star review.
                     @elseif($order->status === 'Refunded')
                         Your paid order has been marked as <strong>Refunded</strong>.
                     @else

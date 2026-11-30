@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1\PublicCatalog;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Api\V1\Orders\OrderMessageResource;
+use App\Http\Resources\Api\V1\Orders\OrderReviewResource;
 use App\Http\Resources\Api\V1\PublicCatalog\PublicOrderResource;
 use App\Services\OrderService;
 use Illuminate\Http\JsonResponse;
@@ -80,6 +81,66 @@ class GuestOrderController extends Controller
                 $token,
                 (string) ($validated['body'] ?? ''),
                 $request->file('attachment'),
+            )))->response()->setStatusCode(201);
+        } catch (ValidationException $exception) {
+            return response()->json([
+                'message' => $exception->getMessage(),
+                'errors' => $exception->errors(),
+            ], 409);
+        }
+    }
+
+    public function confirmReceived(Request $request, string $token): PublicOrderResource|JsonResponse
+    {
+        $request->validate([
+            'confirmed' => ['required', 'accepted'],
+        ]);
+
+        try {
+            return new PublicOrderResource($this->orders->confirmGuestOrderReceived($token));
+        } catch (ValidationException $exception) {
+            return response()->json([
+                'message' => $exception->getMessage(),
+                'errors' => $exception->errors(),
+            ], 409);
+        }
+    }
+
+    public function storeReview(Request $request, string $token): JsonResponse
+    {
+        $rawItems = $request->input('items');
+        if ($rawItems === null && is_string($request->input('items_json'))) {
+            $decoded = json_decode($request->input('items_json'), true);
+            if (is_array($decoded)) {
+                $rawItems = $decoded;
+            }
+        }
+
+        $validated = validator(
+            [
+                'service_rating' => $request->input('service_rating'),
+                'packing_rating' => $request->input('packing_rating'),
+                'comment' => is_string($request->input('comment')) ? trim($request->input('comment')) : $request->input('comment'),
+                'items' => $rawItems,
+                'photo' => $request->file('photo'),
+            ],
+            [
+                'service_rating' => ['required', 'integer', 'min:1', 'max:5'],
+                'packing_rating' => ['required', 'integer', 'min:1', 'max:5'],
+                'comment' => ['required', 'string', 'min:3', 'max:2000'],
+                'items' => ['nullable', 'array', 'max:30'],
+                'items.*' => ['required', 'array:quotation_item_id,rating'],
+                'items.*.quotation_item_id' => ['required', 'integer', 'min:1'],
+                'items.*.rating' => ['required', 'integer', 'min:1', 'max:5'],
+                'photo' => OrderService::messageAttachmentRules(),
+            ],
+        )->validate();
+
+        try {
+            return (new OrderReviewResource($this->orders->submitGuestReview(
+                $token,
+                $validated,
+                $request->file('photo'),
             )))->response()->setStatusCode(201);
         } catch (ValidationException $exception) {
             return response()->json([

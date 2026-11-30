@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Database\Factories\ProductFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -43,5 +44,13 @@ class Product extends Model
     public function galleryImages(): HasMany
     {
         return $this->hasMany(ProductImage::class)->orderBy('sort_order')->orderBy('id');
+    }
+
+    /** @return HasMany<OrderReviewItem, $this> */
+    public function publishedReviewItems(): HasMany
+    {
+        return $this->hasMany(OrderReviewItem::class)
+            ->whereHas('review', fn (Builder $q): Builder => $q->where('status', 'Published'))
+            ->orderByDesc('id');
     }
 }
