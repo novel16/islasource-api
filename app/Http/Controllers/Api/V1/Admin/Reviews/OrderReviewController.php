@@ -14,6 +14,8 @@ class OrderReviewController extends Controller
 {
     public function index(Request $request): AnonymousResourceCollection
     {
+        abort_unless($request->user()?->can('viewAny', OrderReview::class) ?? false, 403);
+
         $filters = $request->validate([
             'status' => ['nullable', 'string', Rule::in(OrderReview::STATUSES)],
             'search' => ['nullable', 'string', 'max:120'],
@@ -52,6 +54,8 @@ class OrderReviewController extends Controller
 
     public function update(Request $request, OrderReview $orderReview): OrderReviewResource
     {
+        abort_unless($request->user()?->can('update', $orderReview) ?? false, 403);
+
         $validated = $request->validate([
             'status' => ['sometimes', 'required', 'string', Rule::in(OrderReview::STATUSES)],
             'admin_reply' => ['nullable', 'string', 'max:1000'],

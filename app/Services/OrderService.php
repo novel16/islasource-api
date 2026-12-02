@@ -21,12 +21,14 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
+use Throwable;
 
 class OrderService
 {
@@ -132,45 +134,88 @@ class OrderService
     {
         $order = $this->findForGuest($token);
 
-        if ($order->payment_status === 'Paid') {
-            throw ValidationException::withMessages([
-                'status' => 'This order has already been paid.',
-            ]);
-        }
+        return Cache::lock("order:checkout:{$order->id}", 15)->block(5, function () use ($order, $token): array {
+            $fresh = $order->fresh(['quotation.items', 'payments']);
 
-        if ($order->status !== 'Awaiting Payment') {
-            throw ValidationException::withMessages([
-                'status' => 'This order is no longer open for payment.',
-            ]);
-        }
+            if ($fresh === null) {
+                throw (new ModelNotFoundException)->setModel(Order::class);
+            }
 
-        $frontendUrl = rtrim((string) config('app.frontend_url', 'http://localhost:3000'), '/');
-        $successUrl = "{$frontendUrl}/order/{$token}?payment=success";
-        $cancelUrl = "{$frontendUrl}/order/{$token}?payment=cancelled";
+            if ($fresh->payment_status === 'Paid') {
+                throw ValidationException::withMessages([
+                    'status' => 'This order has already been paid.',
+                ]);
+            }
 
-        $session = $this->payMongo->createQrPhCheckoutSession($order, $successUrl, $cancelUrl);
+            if ($fresh->status !== 'Awaiting Payment') {
+                throw ValidationException::withMessages([
+                    'status' => 'This order is no longer open for payment.',
+                ]);
+            }
 
-        $order->payments()->create([
-            'provider' => 'paymongo',
-            'payment_method' => 'qrph',
-            'status' => 'Pending',
-            'amount_centavos' => $order->total_centavos,
-            'paymongo_checkout_session_id' => $session['id'],
-            'paymongo_payment_intent_id' => $session['payment_intent_id'],
-            'checkout_url' => $session['checkout_url'],
-        ]);
+            $recentPending = $fresh->payments
+                ->first(fn (OrderPayment $payment): bool => $payment->status === 'Pending'
+                    && is_string($payment->checkout_url)
+                    && $payment->checkout_url !== ''
+                    && $payment->created_at !== null
+                    && $payment->created_at->greaterThanOrEqualTo(now()->subMinutes(10)));
 
-        return [
-            'order' => $order->refresh()->load(['quotation.items', 'payments']),
-            'checkout_url' => $session['checkout_url'],
-        ];
+            if ($recentPending !== null) {
+                return [
+                    'order' => $fresh,
+                    'checkout_url' => (string) $recentPending->checkout_url,
+                ];
+            }
+
+            $frontendUrl = rtrim((string) config('app.frontend_url', 'http://localhost:3000'), '/');
+            $successUrl = "{$frontendUrl}/order/{$token}?payment=success";
+            $cancelUrl = "{$frontendUrl}/order/{$token}?payment=cancelled";
+
+            $session = $this->payMongo->createQrPhCheckoutSession($fresh, $successUrl, $cancelUrl);
+
+            $updatedOrder = DB::transaction(function () use ($fresh, $session): Order {
+                $locked = Order::query()->lockForUpdate()->findOrFail($fresh->id);
+
+                if ($locked->payment_status === 'Paid') {
+                    throw ValidationException::withMessages([
+                        'status' => 'This order has already been paid.',
+                    ]);
+                }
+
+                if ($locked->status !== 'Awaiting Payment') {
+                    throw ValidationException::withMessages([
+                        'status' => 'This order is no longer open for payment.',
+                    ]);
+                }
+
+                $locked->payments()->create([
+                    'provider' => 'paymongo',
+                    'payment_method' => 'qrph',
+                    'status' => 'Pending',
+                    'amount_centavos' => $locked->total_centavos,
+                    'paymongo_checkout_session_id' => $session['id'],
+                    'paymongo_payment_intent_id' => $session['payment_intent_id'],
+                    'checkout_url' => $session['checkout_url'],
+                ]);
+
+                return $locked->refresh()->load(['quotation.items', 'payments']);
+            });
+
+            return [
+                'order' => $updatedOrder,
+                'checkout_url' => $session['checkout_url'],
+            ];
+        });
     }
 
     public function verifyCheckoutPayment(string $token): Order
     {
         $order = $this->findForGuest($token);
 
-        if ($order->payment_status === 'Paid' || $order->status === 'Cancelled') {
+        if (
+            in_array($order->payment_status, ['Paid', 'Refunded'], true)
+            || in_array($order->status, ['Cancelled', 'Refunded'], true)
+        ) {
             return $order;
         }
 
@@ -220,25 +265,35 @@ class OrderService
 
     public function addAdminMessage(Order $order, User $admin, string $body, ?UploadedFile $attachment = null): OrderMessage
     {
-        $storedPath = $attachment !== null ? $this->storeMessageAttachment($attachment) : null;
+        $storedPath = null;
 
-        $message = DB::transaction(function () use ($order, $admin, $body, $storedPath): OrderMessage {
-            $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+        try {
+            $message = DB::transaction(function () use ($order, $admin, $body, $attachment, &$storedPath): OrderMessage {
+                $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
 
-            if (in_array($locked->status, ['Completed', 'Cancelled', 'Refunded'], true)) {
-                throw ValidationException::withMessages([
-                    'status' => 'Messaging is closed for completed, cancelled, or refunded orders.',
+                if (in_array($locked->status, ['Completed', 'Cancelled', 'Refunded'], true)) {
+                    throw ValidationException::withMessages([
+                        'status' => 'Messaging is closed for completed, cancelled, or refunded orders.',
+                    ]);
+                }
+
+                $storedPath = $attachment !== null ? $this->storeMessageAttachment($attachment) : null;
+
+                return $locked->messages()->create([
+                    'sender_type' => 'admin',
+                    'sender_user_id' => $admin->id,
+                    'sender_name' => trim($admin->name) !== '' ? trim($admin->name) : 'IslaSource Seafoods',
+                    'body' => trim($body),
+                    'attachment_path' => $storedPath,
                 ]);
+            });
+        } catch (Throwable $exception) {
+            if ($storedPath !== null) {
+                $this->deleteStoredAttachment($storedPath);
             }
 
-            return $locked->messages()->create([
-                'sender_type' => 'admin',
-                'sender_user_id' => $admin->id,
-                'sender_name' => trim($admin->name) !== '' ? trim($admin->name) : 'IslaSource Seafoods',
-                'body' => trim($body),
-                'attachment_path' => $storedPath,
-            ]);
-        });
+            throw $exception;
+        }
 
         $orderUrl = ($this->trackingUrl($order) ?? rtrim((string) config('app.frontend_url', 'http://localhost:3000'), '/')).'#messages';
 
@@ -254,34 +309,44 @@ class OrderService
 
     public function addGuestMessage(string $token, string $body, ?UploadedFile $attachment = null): OrderMessage
     {
-        $storedPath = $attachment !== null ? $this->storeMessageAttachment($attachment) : null;
+        $storedPath = null;
 
-        $result = DB::transaction(function () use ($token, $body, $storedPath): array {
-            $locked = Order::query()
-                ->where('access_token_hash', hash('sha256', $token))
-                ->lockForUpdate()
-                ->first();
+        try {
+            $result = DB::transaction(function () use ($token, $body, $attachment, &$storedPath): array {
+                $locked = Order::query()
+                    ->where('access_token_hash', hash('sha256', $token))
+                    ->lockForUpdate()
+                    ->first();
 
-            if ($locked === null) {
-                throw (new ModelNotFoundException)->setModel(Order::class);
-            }
+                if ($locked === null) {
+                    throw (new ModelNotFoundException)->setModel(Order::class);
+                }
 
-            if (in_array($locked->status, ['Completed', 'Cancelled', 'Refunded'], true)) {
-                throw ValidationException::withMessages([
-                    'status' => 'Messaging is closed for completed, cancelled, or refunded orders.',
+                if (in_array($locked->status, ['Completed', 'Cancelled', 'Refunded'], true)) {
+                    throw ValidationException::withMessages([
+                        'status' => 'Messaging is closed for completed, cancelled, or refunded orders.',
+                    ]);
+                }
+
+                $storedPath = $attachment !== null ? $this->storeMessageAttachment($attachment) : null;
+
+                $message = $locked->messages()->create([
+                    'sender_type' => 'customer',
+                    'sender_user_id' => null,
+                    'sender_name' => $locked->customer_name,
+                    'body' => trim($body),
+                    'attachment_path' => $storedPath,
                 ]);
+
+                return ['order' => $locked, 'message' => $message];
+            });
+        } catch (Throwable $exception) {
+            if ($storedPath !== null) {
+                $this->deleteStoredAttachment($storedPath);
             }
 
-            $message = $locked->messages()->create([
-                'sender_type' => 'customer',
-                'sender_user_id' => null,
-                'sender_name' => $locked->customer_name,
-                'body' => trim($body),
-                'attachment_path' => $storedPath,
-            ]);
-
-            return ['order' => $locked, 'message' => $message];
-        });
+            throw $exception;
+        }
 
         /** @var Order $order */
         $order = $result['order'];
@@ -345,65 +410,75 @@ class OrderService
     /** @param array<string, mixed> $validated */
     public function submitGuestReview(string $token, array $validated, ?UploadedFile $photo = null): OrderReview
     {
-        $storedPhoto = $photo !== null ? $this->storeRasterAttachment($photo, 'order-reviews') : null;
+        $storedPhoto = null;
 
-        $result = DB::transaction(function () use ($token, $validated, $storedPhoto): array {
-            $locked = Order::query()
-                ->with(['quotation.items.rfqItem'])
-                ->where('access_token_hash', hash('sha256', $token))
-                ->lockForUpdate()
-                ->first();
+        try {
+            $result = DB::transaction(function () use ($token, $validated, $photo, &$storedPhoto): array {
+                $locked = Order::query()
+                    ->with(['quotation.items.rfqItem'])
+                    ->where('access_token_hash', hash('sha256', $token))
+                    ->lockForUpdate()
+                    ->first();
 
-            if ($locked === null) {
-                throw (new ModelNotFoundException)->setModel(Order::class);
-            }
-
-            if ($locked->status !== 'Completed') {
-                throw ValidationException::withMessages([
-                    'status' => 'Reviews can only be submitted once your order is completed.',
-                ]);
-            }
-
-            if ($locked->review()->exists()) {
-                throw ValidationException::withMessages([
-                    'order' => 'A review has already been submitted for this order.',
-                ]);
-            }
-
-            $submittedByItem = collect($validated['items'] ?? [])
-                ->mapWithKeys(static fn (array $row): array => [(int) $row['quotation_item_id'] => (int) $row['rating']]);
-
-            $review = $locked->review()->create([
-                'status' => 'Pending',
-                'service_rating' => (int) $validated['service_rating'],
-                'packing_rating' => (int) $validated['packing_rating'],
-                'comment' => trim((string) $validated['comment']),
-                'photo_path' => $storedPhoto,
-                'masked_author' => OrderReview::maskBuyerIdentity($locked->customer_name, $locked->delivery_location),
-            ]);
-
-            $availableItems = $locked->quotation->items->where('is_available', true)->values();
-            foreach ($availableItems as $qItem) {
-                /** @var QuotationItem $qItem */
-                $rating = (int) ($submittedByItem->get($qItem->id) ?? 5);
-                $rating = max(1, min(5, $rating));
-
-                $productId = $qItem->rfqItem?->product_id;
-                if ($productId === null) {
-                    $matchedId = Product::withTrashed()->where('name', $qItem->product_name)->value('id');
-                    $productId = $matchedId !== null ? (int) $matchedId : null;
+                if ($locked === null) {
+                    throw (new ModelNotFoundException)->setModel(Order::class);
                 }
 
-                $review->items()->create([
-                    'quotation_item_id' => $qItem->id,
-                    'product_id' => $productId,
-                    'product_name' => $qItem->product_name,
-                    'rating' => $rating,
+                if ($locked->status !== 'Completed') {
+                    throw ValidationException::withMessages([
+                        'status' => 'Reviews can only be submitted once your order is completed.',
+                    ]);
+                }
+
+                if ($locked->review()->exists()) {
+                    throw ValidationException::withMessages([
+                        'order' => 'A review has already been submitted for this order.',
+                    ]);
+                }
+
+                $storedPhoto = $photo !== null ? $this->storeRasterAttachment($photo, 'order-reviews') : null;
+
+                $submittedByItem = collect($validated['items'] ?? [])
+                    ->mapWithKeys(static fn (array $row): array => [(int) $row['quotation_item_id'] => (int) $row['rating']]);
+
+                $review = $locked->review()->create([
+                    'status' => 'Pending',
+                    'service_rating' => (int) $validated['service_rating'],
+                    'packing_rating' => (int) $validated['packing_rating'],
+                    'comment' => trim((string) $validated['comment']),
+                    'photo_path' => $storedPhoto,
+                    'masked_author' => OrderReview::maskBuyerIdentity($locked->customer_name, $locked->delivery_location),
                 ]);
+
+                $availableItems = $locked->quotation->items->where('is_available', true)->values();
+                foreach ($availableItems as $qItem) {
+                    /** @var QuotationItem $qItem */
+                    $rating = (int) ($submittedByItem->get($qItem->id) ?? 5);
+                    $rating = max(1, min(5, $rating));
+
+                    $productId = $qItem->rfqItem?->product_id;
+                    if ($productId === null) {
+                        $matchedId = Product::withTrashed()->where('name', $qItem->product_name)->value('id');
+                        $productId = $matchedId !== null ? (int) $matchedId : null;
+                    }
+
+                    $review->items()->create([
+                        'quotation_item_id' => $qItem->id,
+                        'product_id' => $productId,
+                        'product_name' => $qItem->product_name,
+                        'rating' => $rating,
+                    ]);
+                }
+
+                return ['order' => $locked, 'review' => $review->load(['items', 'order'])];
+            });
+        } catch (Throwable $exception) {
+            if ($storedPhoto !== null) {
+                $this->deleteStoredAttachment($storedPhoto);
             }
 
-            return ['order' => $locked, 'review' => $review->load(['items', 'order'])];
-        });
+            throw $exception;
+        }
 
         /** @var Order $order */
         $order = $result['order'];
@@ -435,6 +510,18 @@ class OrderService
         }
 
         if ($eventType === 'checkout_session.payment.paid') {
+            $eventLiveMode = data_get($payload, 'data.attributes.livemode');
+            $expectedLiveMode = str_starts_with((string) config('services.paymongo.secret_key', ''), 'sk_live_');
+
+            if (is_bool($eventLiveMode) && $eventLiveMode !== $expectedLiveMode) {
+                Log::warning('PayMongo webhook livemode mismatch ignored.', [
+                    'event_livemode' => $eventLiveMode,
+                    'expected_livemode' => $expectedLiveMode,
+                ]);
+
+                return;
+            }
+
             $sessionId = data_get($eventData, 'id');
             $payment = is_string($sessionId) && $sessionId !== ''
                 ? OrderPayment::query()->where('paymongo_checkout_session_id', $sessionId)->first()
@@ -444,8 +531,13 @@ class OrderService
 
             if ($order === null) {
                 $metadataOrderId = data_get($eventData, 'attributes.metadata.order_id');
-                if (is_numeric($metadataOrderId)) {
-                    $order = Order::query()->find((int) $metadataOrderId);
+                $metadataOrderRef = data_get($eventData, 'attributes.metadata.order_reference');
+
+                if (is_numeric($metadataOrderId) && is_string($metadataOrderRef) && trim($metadataOrderRef) !== '') {
+                    $candidate = Order::query()->find((int) $metadataOrderId);
+                    if ($candidate !== null && $candidate->reference === trim($metadataOrderRef)) {
+                        $order = $candidate;
+                    }
                 }
             }
 
@@ -609,6 +701,23 @@ class OrderService
                 ];
             }
 
+            if ($locked->payment_status !== 'Unpaid' || $locked->status !== 'Awaiting Payment') {
+                Log::critical('Received PayMongo paid event for a non-payable order; manual reconciliation required.', [
+                    'order_id' => $locked->id,
+                    'reference' => $locked->reference,
+                    'status' => $locked->status,
+                    'payment_status' => $locked->payment_status,
+                    'checkout_session_id' => $checkoutSessionId,
+                    'paymongo_payment_id' => $paymongoPaymentId,
+                    'amount_centavos' => $amountCentavos,
+                ]);
+
+                return [
+                    'order' => $locked->load(['quotation.items', 'payments', 'messages']),
+                    'newly_paid' => false,
+                ];
+            }
+
             $now = now();
             $payment = $checkoutSessionId !== null
                 ? $locked->payments()->where('paymongo_checkout_session_id', $checkoutSessionId)->first()
@@ -660,6 +769,13 @@ class OrderService
      */
     private function extractPaidPayment(array $sessionData, int $expectedCentavos): ?array
     {
+        $sessionLiveMode = data_get($sessionData, 'attributes.livemode');
+        $expectedLiveMode = str_starts_with((string) config('services.paymongo.secret_key', ''), 'sk_live_');
+
+        if (is_bool($sessionLiveMode) && $sessionLiveMode !== $expectedLiveMode) {
+            return null;
+        }
+
         $payments = data_get($sessionData, 'attributes.payments', []);
 
         if (is_array($payments)) {
@@ -670,8 +786,9 @@ class OrderService
 
                 $status = data_get($payment, 'attributes.status');
                 $amount = (int) data_get($payment, 'attributes.amount', 0);
+                $currency = strtoupper((string) data_get($payment, 'attributes.currency', ''));
 
-                if ($status === 'paid' && $amount >= $expectedCentavos) {
+                if ($status === 'paid' && $currency === 'PHP' && $amount >= $expectedCentavos) {
                     $id = data_get($payment, 'id');
 
                     return [
@@ -688,6 +805,13 @@ class OrderService
     private function storeMessageAttachment(UploadedFile $file): string
     {
         return $this->storeRasterAttachment($file, 'order-messages');
+    }
+
+    private function deleteStoredAttachment(string $publicPath): void
+    {
+        if (str_starts_with($publicPath, '/storage/')) {
+            Storage::disk('public')->delete(substr($publicPath, strlen('/storage/')));
+        }
     }
 
     private function storeRasterAttachment(UploadedFile $file, string $directory): string

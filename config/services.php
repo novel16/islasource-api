@@ -47,6 +47,8 @@ return [
         'model' => env('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
         'base_url' => env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta'),
         'timeout' => (int) env('GEMINI_TIMEOUT', 20),
+        'global_per_minute_limit' => (int) env('GEMINI_GLOBAL_PER_MINUTE_LIMIT', 30),
+        'global_daily_limit' => (int) env('GEMINI_GLOBAL_DAILY_LIMIT', 1000),
     ],
 
     'ssr' => [

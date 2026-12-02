@@ -23,11 +23,12 @@ function orderAdminToken(?User $admin = null): string
     return $user->createToken('orders', ['admin'])->plainTextToken;
 }
 
-function payMongoSignature(string $rawBody, string $secret, string $timestamp = '1732412400'): string
+function payMongoSignature(string $rawBody, string $secret, ?string $timestamp = null): string
 {
-    $sig = hash_hmac('sha256', "{$timestamp}.{$rawBody}", $secret);
+    $ts = $timestamp ?? (string) now()->getTimestamp();
+    $sig = hash_hmac('sha256', "{$ts}.{$rawBody}", $secret);
 
-    return "t={$timestamp},te={$sig},li=";
+    return "t={$ts},te={$sig},li=";
 }
 
 it('automatically creates an unpaid full-payment order when a guest accepts a quotation', function () {
@@ -247,7 +248,7 @@ it('verifies PayMongo checkout status server-to-server when the guest returns fr
                 'attributes' => [
                     'payments' => [[
                         'id' => 'pay_verified_01',
-                        'attributes' => ['status' => 'paid', 'amount' => 150_000],
+                        'attributes' => ['status' => 'paid', 'amount' => 150_000, 'currency' => 'PHP'],
                     ]],
                 ],
             ],

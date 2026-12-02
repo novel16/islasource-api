@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Models\User;
 use App\Policies\PersonalAccessTokenPolicy;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Model;
@@ -30,6 +31,8 @@ class AppServiceProvider extends ServiceProvider
         Model::preventLazyLoading(! $this->app->isProduction());
 
         Gate::policy(PersonalAccessToken::class, PersonalAccessTokenPolicy::class);
+
+        Gate::define('manage-settings', fn (User $user): bool => $user->is_admin && $user->is_active);
 
         RateLimiter::for('admin-login', function (Request $request): array {
             $email = $request->input('email');
@@ -84,16 +87,25 @@ class AppServiceProvider extends ServiceProvider
             return $limits;
         });
 
-        RateLimiter::for('guest-read', fn (Request $request): Limit => Limit::perMinute(30)->by(
-            'ip:'.$request->ip().'|token:'.hash('sha256', (string) $request->route('token'))
-        ));
+        RateLimiter::for('guest-read', fn (Request $request): array => [
+            Limit::perMinute(60)->by('ip:'.$request->ip()),
+            Limit::perMinute(30)->by(
+                'ip:'.$request->ip().'|token:'.hash('sha256', (string) $request->route('token'))
+            ),
+        ]);
 
-        RateLimiter::for('guest-action', fn (Request $request): Limit => Limit::perMinute(10)->by(
-            'ip:'.$request->ip().'|token:'.hash('sha256', (string) $request->route('token'))
-        ));
+        RateLimiter::for('guest-action', fn (Request $request): array => [
+            Limit::perMinute(20)->by('ip:'.$request->ip()),
+            Limit::perMinute(10)->by(
+                'ip:'.$request->ip().'|token:'.hash('sha256', (string) $request->route('token'))
+            ),
+        ]);
 
         RateLimiter::for('paymongo-webhook', fn (Request $request): Limit => Limit::perMinute(120)->by('ip:'.$request->ip()));
 
-        RateLimiter::for('assistant-chat', fn (Request $request): Limit => Limit::perMinute(12)->by('ip:'.$request->ip()));
+        RateLimiter::for('assistant-chat', fn (Request $request): array => [
+            Limit::perMinute(6)->by('ip:'.$request->ip()),
+            Limit::perHour(40)->by('ip:'.$request->ip()),
+        ]);
     }
 }

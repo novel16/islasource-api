@@ -142,7 +142,11 @@ class PayMongoService
         $expectedKey = $isLive ? 'li' : 'te';
         $receivedSignature = $parts[$expectedKey] ?? '';
 
-        if ($timestamp === '' || $receivedSignature === '') {
+        if ($timestamp === '' || ! ctype_digit($timestamp) || $receivedSignature === '') {
+            return false;
+        }
+
+        if (abs(now()->getTimestamp() - (int) $timestamp) > 300) {
             return false;
         }
 

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Mail\QuoteEmailVerificationMail;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -140,6 +141,28 @@ class QuoteOtpService
             throw ValidationException::withMessages([
                 'verification_code' => 'Invalid 6-digit verification code. Please check your email and try again.',
             ]);
+        }
+    }
+
+    /**
+     * @template T
+     *
+     * @param  callable(): T  $callback
+     * @return T
+     */
+    public function withEmailLock(string $email, callable $callback): mixed
+    {
+        $normalized = $this->normalizeEmail($email);
+        $lock = Cache::lock('quote_otp:lock:'.hash('sha256', $normalized), 10);
+
+        try {
+            return $lock->block(1, $callback);
+        } catch (LockTimeoutException) {
+            throw new ThrottleRequestsException(
+                'Another quote request for this email is currently being processed. Please try again in a moment.',
+                null,
+                ['Retry-After' => 2],
+            );
         }
     }
 

@@ -103,7 +103,7 @@ it('creates a PayMongo QR Ph only hosted checkout session with exact line item c
 
 it('verifies PayMongo HMAC-SHA256 webhook signatures using te for test keys and li for live keys', function () {
     $rawBody = '{"data":{"id":"evt_1","attributes":{"type":"checkout_session.payment.paid"}}}';
-    $timestamp = '1732412400';
+    $timestamp = (string) now()->getTimestamp();
     $secret = 'whsk_test_signing_secret';
     $validSig = hash_hmac('sha256', "{$timestamp}.{$rawBody}", $secret);
 

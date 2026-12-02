@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\PreventAuthResponseCaching;
+use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -15,6 +16,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->append(SecurityHeaders::class);
+
         $middleware->prependToPriorityList(
             before: AuthenticatesRequests::class,
             prepend: PreventAuthResponseCaching::class,

@@ -9,6 +9,7 @@ use App\Models\Rfq;
 use App\Services\PublicCatalogService;
 use App\Services\SiteSettingService;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\RateLimiter;
 
 class AssistantTools
 {
@@ -221,6 +222,15 @@ class AssistantTools
             ];
         }
 
+        $failKey = $this->lookupFailKey('rfq', $reference);
+        if (RateLimiter::tooManyAttempts($failKey, 5)) {
+            return [
+                'found' => false,
+                'rate_limited' => true,
+                'message' => 'Too many unsuccessful lookup attempts for this reference. Please wait a few minutes and double-check your email.',
+            ];
+        }
+
         $rfq = Rfq::query()
             ->where('reference', $reference)
             ->whereRaw('LOWER(customer_email) = ?', [$email])
@@ -231,6 +241,8 @@ class AssistantTools
             ->first();
 
         if ($rfq === null) {
+            RateLimiter::hit($failKey, 300);
+
             return [
                 'found' => false,
                 'message' => 'No matching Quote Request was found for that reference and email address.',
@@ -305,12 +317,23 @@ class AssistantTools
             ];
         }
 
+        $failKey = $this->lookupFailKey('order', $reference);
+        if (RateLimiter::tooManyAttempts($failKey, 5)) {
+            return [
+                'found' => false,
+                'rate_limited' => true,
+                'message' => 'Too many unsuccessful lookup attempts for this reference. Please wait a few minutes and double-check your email.',
+            ];
+        }
+
         $order = Order::query()
             ->where('reference', $reference)
             ->whereRaw('LOWER(customer_email) = ?', [$email])
             ->first();
 
         if ($order === null) {
+            RateLimiter::hit($failKey, 300);
+
             return [
                 'found' => false,
                 'message' => 'No matching Order was found for that reference and email address.',
@@ -349,6 +372,13 @@ class AssistantTools
         return $result;
     }
 
+    private function lookupFailKey(string $kind, string $reference): string
+    {
+        $ip = request()?->ip() ?? 'cli';
+
+        return 'assistant_lookup_fail:'.hash('sha256', "{$kind}|{$ip}|{$reference}");
+    }
+
     private function publicZoneOnly(?string $location): ?string
     {
         if ($location === null) {
@@ -360,7 +390,20 @@ class AssistantTools
             return null;
         }
 
-        return (string) preg_replace('/\)\s*(?:—|--|-)\s*.+\z/u', ')', $trimmed);
+        if (preg_match('/\A(Bantayan Island|Mainland Cebu)\s*\([^()]+\)/iu', $trimmed, $matches) === 1) {
+            return $this->scrubBaseBarangay($matches[0]);
+        }
+
+        $lower = strtolower($trimmed);
+        if (str_contains($lower, 'bantayan') || str_contains($lower, 'santa fe') || str_contains($lower, 'madridejos')) {
+            return 'Bantayan Island';
+        }
+
+        if (str_contains($lower, 'cebu')) {
+            return 'Mainland Cebu';
+        }
+
+        return 'Service Area';
     }
 
     private function scrubBaseBarangay(string $text): string

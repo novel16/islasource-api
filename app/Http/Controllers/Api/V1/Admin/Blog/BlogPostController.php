@@ -18,6 +18,8 @@ class BlogPostController extends Controller
 {
     public function index(Request $request): AnonymousResourceCollection
     {
+        abort_unless($request->user()?->can('viewAny', BlogPost::class) ?? false, 403);
+
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:120'],
             'category' => ['nullable', 'string', Rule::in(BlogPost::CATEGORIES)],
@@ -64,8 +66,10 @@ class BlogPostController extends Controller
         return (new BlogPostResource($post))->response()->setStatusCode(201);
     }
 
-    public function show(BlogPost $blogPost): BlogPostResource
+    public function show(Request $request, BlogPost $blogPost): BlogPostResource
     {
+        abort_unless($request->user()?->can('view', $blogPost) ?? false, 403);
+
         return new BlogPostResource($blogPost->load('author'));
     }
 
@@ -76,8 +80,10 @@ class BlogPostController extends Controller
         return new BlogPostResource($blogPost->refresh()->load('author'));
     }
 
-    public function destroy(BlogPost $blogPost): Response
+    public function destroy(Request $request, BlogPost $blogPost): Response
     {
+        abort_unless($request->user()?->can('delete', $blogPost) ?? false, 403);
+
         $blogPost->delete();
 
         return response()->noContent();

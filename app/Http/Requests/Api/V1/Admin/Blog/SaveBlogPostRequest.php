@@ -13,7 +13,11 @@ class SaveBlogPostRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user() !== null;
+        $post = $this->route('blogPost');
+
+        return $post instanceof BlogPost
+            ? ($this->user()?->can('update', $post) ?? false)
+            : ($this->user()?->can('create', BlogPost::class) ?? false);
     }
 
     /** @return array<string, ValidationRule|array<mixed>|string> */

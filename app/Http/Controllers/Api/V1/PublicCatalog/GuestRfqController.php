@@ -47,9 +47,14 @@ class GuestRfqController extends Controller
     public function store(StoreGuestRfqRequest $request): JsonResponse
     {
         $validated = $request->validated();
-        $this->otp->verify($validated['email'], $validated['verification_code']);
-        $rfq = $this->rfqs->submit($validated);
-        $this->otp->consume($validated['email']);
+
+        $rfq = $this->otp->withEmailLock($validated['email'], function () use ($validated) {
+            $this->otp->verify($validated['email'], $validated['verification_code']);
+            $created = $this->rfqs->submit($validated);
+            $this->otp->consume($validated['email']);
+
+            return $created;
+        });
 
         return (new GuestRfqResource($rfq))
             ->response()->setStatusCode(201)->header('Cache-Control', 'no-store');
