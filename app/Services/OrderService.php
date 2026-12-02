@@ -116,7 +116,7 @@ class OrderService
     public function findForGuest(string $token): Order
     {
         $order = Order::query()
-            ->with(['quotation.items', 'payments', 'messages', 'review.items'])
+            ->with(['quotation.items', 'payments', 'messages', 'review.items', 'review.order'])
             ->where('access_token_hash', hash('sha256', $token))
             ->first();
 

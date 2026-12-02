@@ -4,19 +4,31 @@ namespace App\Mail;
 
 use App\Models\Quotation;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
-class QuotationSentMail extends Mailable
+class QuotationSentMail extends Mailable implements ShouldQueue
 {
     use Queueable, SerializesModels;
 
+    public int $tries = 3;
+
+    /** @var array<int, int> */
+    public array $backoff = [10, 60, 180];
+
     public function __construct(
-        public readonly Quotation $quotation,
-        public readonly string $shareUrl,
-    ) {}
+        public Quotation $quotation,
+        public string $shareUrl,
+        public ?int $queuedAtTimestamp = null,
+    ) {
+        $this->queuedAtTimestamp ??= now()->getTimestamp();
+        $this->afterCommit();
+    }
 
     public function envelope(): Envelope
     {
@@ -29,6 +41,7 @@ class QuotationSentMail extends Mailable
 
     public function content(): Content
     {
+        $this->quotation->loadMissing(['items', 'rfq']);
         $availableItems = $this->quotation->items->where('is_available', true)->values();
         $unavailableItems = $this->quotation->items->where('is_available', false)->values();
         $validUntilManila = $this->quotation->valid_until
@@ -48,5 +61,38 @@ class QuotationSentMail extends Mailable
                 'formatPeso' => static fn (int $centavos): string => 'PHP '.number_format($centavos / 100, 2),
             ],
         );
+    }
+
+    public function failed(Throwable $exception): void
+    {
+        Log::error('Queued quotation email failed permanently.', [
+            'quotation_id' => $this->quotation->id,
+            'reference' => $this->quotation->reference,
+            'exception' => $exception->getMessage(),
+        ]);
+
+        try {
+            $fresh = $this->quotation->fresh();
+            if ($fresh === null || $fresh->status !== 'Sent') {
+                return;
+            }
+
+            if (
+                $this->queuedAtTimestamp !== null
+                && $fresh->last_emailed_at !== null
+                && $fresh->last_emailed_at->getTimestamp() > $this->queuedAtTimestamp
+            ) {
+                return;
+            }
+
+            $fresh->forceFill([
+                'last_email_error' => 'Email delivery failed. You can copy the quote link or retry sending.',
+            ])->save();
+        } catch (Throwable $saveException) {
+            Log::error('Failed to record permanent quotation email failure.', [
+                'quotation_id' => $this->quotation->id,
+                'exception' => $saveException->getMessage(),
+            ]);
+        }
     }
 }

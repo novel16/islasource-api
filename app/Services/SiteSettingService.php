@@ -6,10 +6,13 @@ use App\Models\Quotation;
 use App\Models\SiteSetting;
 use App\Models\User;
 use Closure;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Validator;
 
 class SiteSettingService
 {
+    public const string CACHE_KEY = 'site_settings:v1';
+
     public const array ALLOWED_BUILTIN_IMAGES = [
         '/images/hero-seafood.jpg',
         '/images/island.jpg',
@@ -136,44 +139,47 @@ class SiteSettingService
     /** @return array<string, mixed> */
     public function all(): array
     {
-        $defaults = self::defaults();
-        $record = SiteSetting::query()->find(1);
+        /** @var array<string, mixed> */
+        return Cache::rememberForever(self::CACHE_KEY, function (): array {
+            $defaults = self::defaults();
+            $record = SiteSetting::query()->find(1);
 
-        if ($record === null || ! is_array($record->payload)) {
-            return $defaults;
-        }
-
-        $stored = $record->payload;
-        $merged = array_replace($defaults, array_intersect_key($stored, $defaults));
-
-        if (isset($stored['homepage']) && is_array($stored['homepage'])) {
-            $merged['homepage'] = array_replace(
-                $defaults['homepage'],
-                array_intersect_key($stored['homepage'], $defaults['homepage']),
-            );
-        }
-
-        if (isset($stored['terms_sections']) && is_array($stored['terms_sections']) && count($stored['terms_sections']) === count(self::LOCKED_TERM_SECTIONS)) {
-            $sections = [];
-            foreach (self::LOCKED_TERM_SECTIONS as $index => $locked) {
-                $candidate = $stored['terms_sections'][$index] ?? [];
-                $fallback = $defaults['terms_sections'][$index];
-                $sections[] = [
-                    'id' => $locked['id'],
-                    'number' => $locked['number'],
-                    'title' => is_string($candidate['title'] ?? null) ? $candidate['title'] : $fallback['title'],
-                    'paragraphs' => is_array($candidate['paragraphs'] ?? null) ? array_values($candidate['paragraphs']) : $fallback['paragraphs'],
-                    'bullets' => is_array($candidate['bullets'] ?? null) ? array_values($candidate['bullets']) : $fallback['bullets'],
-                ];
+            if ($record === null || ! is_array($record->payload)) {
+                return $defaults;
             }
-            $merged['terms_sections'] = $sections;
-        }
 
-        $merged['island_min_kg'] = $this->cleanNumber($merged['island_min_kg']);
-        $merged['cebu_min_kg'] = $this->cleanNumber($merged['cebu_min_kg']);
-        $merged['ai_assistant_enabled'] = (bool) ($merged['ai_assistant_enabled'] ?? true);
+            $stored = $record->payload;
+            $merged = array_replace($defaults, array_intersect_key($stored, $defaults));
 
-        return $merged;
+            if (isset($stored['homepage']) && is_array($stored['homepage'])) {
+                $merged['homepage'] = array_replace(
+                    $defaults['homepage'],
+                    array_intersect_key($stored['homepage'], $defaults['homepage']),
+                );
+            }
+
+            if (isset($stored['terms_sections']) && is_array($stored['terms_sections']) && count($stored['terms_sections']) === count(self::LOCKED_TERM_SECTIONS)) {
+                $sections = [];
+                foreach (self::LOCKED_TERM_SECTIONS as $index => $locked) {
+                    $candidate = $stored['terms_sections'][$index] ?? [];
+                    $fallback = $defaults['terms_sections'][$index];
+                    $sections[] = [
+                        'id' => $locked['id'],
+                        'number' => $locked['number'],
+                        'title' => is_string($candidate['title'] ?? null) ? $candidate['title'] : $fallback['title'],
+                        'paragraphs' => is_array($candidate['paragraphs'] ?? null) ? array_values($candidate['paragraphs']) : $fallback['paragraphs'],
+                        'bullets' => is_array($candidate['bullets'] ?? null) ? array_values($candidate['bullets']) : $fallback['bullets'],
+                    ];
+                }
+                $merged['terms_sections'] = $sections;
+            }
+
+            $merged['island_min_kg'] = $this->cleanNumber($merged['island_min_kg']);
+            $merged['cebu_min_kg'] = $this->cleanNumber($merged['cebu_min_kg']);
+            $merged['ai_assistant_enabled'] = (bool) ($merged['ai_assistant_enabled'] ?? true);
+
+            return $merged;
+        });
     }
 
     /** @return array<string, mixed> */
@@ -210,6 +216,8 @@ class SiteSettingService
             ],
         );
 
+        Cache::forget(self::CACHE_KEY);
+
         return $this->all();
     }
 
@@ -225,6 +233,8 @@ class SiteSettingService
                 'updated_by' => $admin->id,
             ],
         );
+
+        Cache::forget(self::CACHE_KEY);
 
         return $this->all();
     }

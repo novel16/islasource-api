@@ -7,10 +7,13 @@ use App\Models\Product;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Facades\Cache;
 
 class PublicCatalogService
 {
     public const int REVIEWS_PER_PAGE = 5;
+
+    public const string CATEGORY_COUNTS_CACHE_KEY = 'catalog:category_counts:v1';
 
     /** @param array<string, mixed> $filters
      * @return LengthAwarePaginator<int, Product>
@@ -43,14 +46,24 @@ class PublicCatalogService
     /** @return array<string, int> */
     public function publishedCategoryCounts(): array
     {
-        return Product::query()
-            ->where('status', 'Published')
-            ->selectRaw('category, count(*) as aggregate')
-            ->groupBy('category')
-            ->orderBy('category')
-            ->pluck('aggregate', 'category')
-            ->map(fn (mixed $count): int => (int) $count)
-            ->all();
+        /** @var array<string, int> */
+        return Cache::remember(
+            self::CATEGORY_COUNTS_CACHE_KEY,
+            now()->addMinutes(5),
+            static fn (): array => Product::query()
+                ->where('status', 'Published')
+                ->selectRaw('category, count(*) as aggregate')
+                ->groupBy('category')
+                ->orderBy('category')
+                ->pluck('aggregate', 'category')
+                ->map(fn (mixed $count): int => (int) $count)
+                ->all(),
+        );
+    }
+
+    public static function clearCategoryCountsCache(): void
+    {
+        Cache::forget(self::CATEGORY_COUNTS_CACHE_KEY);
     }
 
     public function findPublishedBySlug(string $slug): Product

@@ -201,12 +201,12 @@ it('creates a QR Ph hosted checkout session and processes a signed PayMongo webh
         'paymongo_payment_id' => 'pay_test_qrph_01',
     ]);
 
-    Mail::assertSent(OrderPaidCustomerMail::class, 1);
-    Mail::assertSent(OrderPaidCustomerMail::class, fn (OrderPaidCustomerMail $m): bool => $m->hasTo('buyer@example.com'));
-    Mail::assertSent(OrderPaidAdminMail::class, 1);
-    Mail::assertSent(OrderPaidAdminMail::class, fn (OrderPaidAdminMail $m): bool => $m->hasTo($activeAdmin->email));
-    Mail::assertNotSent(OrderPaidAdminMail::class, fn (OrderPaidAdminMail $m): bool => $m->hasTo($inactiveAdmin->email));
-    Mail::assertNotSent(OrderPaidAdminMail::class, fn (OrderPaidAdminMail $m): bool => $m->hasTo($nonAdmin->email));
+    Mail::assertQueued(OrderPaidCustomerMail::class, 1);
+    Mail::assertQueued(OrderPaidCustomerMail::class, fn (OrderPaidCustomerMail $m): bool => $m->hasTo('buyer@example.com'));
+    Mail::assertQueued(OrderPaidAdminMail::class, 1);
+    Mail::assertQueued(OrderPaidAdminMail::class, fn (OrderPaidAdminMail $m): bool => $m->hasTo($activeAdmin->email));
+    Mail::assertNotQueued(OrderPaidAdminMail::class, fn (OrderPaidAdminMail $m): bool => $m->hasTo($inactiveAdmin->email));
+    Mail::assertNotQueued(OrderPaidAdminMail::class, fn (OrderPaidAdminMail $m): bool => $m->hasTo($nonAdmin->email));
 
     // Trying to start another checkout after paid returns 409.
     $this->postJson('/api/v1/orders/'.$orderToken.'/checkout')->assertStatus(409);
@@ -259,8 +259,8 @@ it('verifies PayMongo checkout status server-to-server when the guest returns fr
         ->assertJsonPath('data.payment_status', 'Paid')
         ->assertJsonPath('data.status', 'Processing');
 
-    Mail::assertSent(OrderPaidCustomerMail::class, 1);
-    Mail::assertSent(OrderPaidAdminMail::class, 1);
+    Mail::assertQueued(OrderPaidCustomerMail::class, 1);
+    Mail::assertQueued(OrderPaidAdminMail::class, 1);
 });
 
 it('blocks unauthenticated and non-admin requests on admin order endpoints', function () {
@@ -324,5 +324,5 @@ it('enforces paid guard, linear fulfillment transitions, and status emails on ad
             ->assertJsonPath('data.status', $nextStatus);
     }
 
-    Mail::assertSent(OrderStatusUpdatedMail::class, 3);
+    Mail::assertQueued(OrderStatusUpdatedMail::class, 3);
 });

@@ -45,7 +45,7 @@ it('sends a hashed 6-digit email code, verifies case-insensitively with trimmed 
         ->assertJsonPath('data.expires_in_seconds', 600);
 
     $sentCode = null;
-    Mail::assertSent(QuoteEmailVerificationMail::class, function (QuoteEmailVerificationMail $mail) use (&$sentCode): bool {
+    Mail::assertQueued(QuoteEmailVerificationMail::class, function (QuoteEmailVerificationMail $mail) use (&$sentCode): bool {
         $sentCode = $mail->code;
         $html = $mail->render();
 
@@ -62,7 +62,7 @@ it('sends a hashed 6-digit email code, verifies case-insensitively with trimmed 
     $this->postJson('/api/v1/quote-requests', otpRfqPayload('juan.cruz@example.test', " {$sentCode} "))
         ->assertCreated();
 
-    Mail::assertSent(RfqReceivedCustomerMail::class, 1);
+    Mail::assertQueued(RfqReceivedCustomerMail::class, 1);
 
     // Replay with the same consumed single-use code must fail
     $this->postJson('/api/v1/quote-requests', otpRfqPayload('juan.cruz@example.test', $sentCode))
@@ -82,7 +82,7 @@ it('returns a decoy 200 OK without sending mail when honeypot is filled or elaps
     ], $botPayload))->assertOk()
         ->assertJsonPath('data.cooldown_seconds', 60);
 
-    Mail::assertNothingSent();
+    Mail::assertNothingQueued();
     Log::shouldHaveReceived('info')->withArgs(
         fn (string $message, array $context): bool => $message === 'Quote OTP suppressed by bot filter.'
             && array_key_exists('honeypot_filled', $context)
@@ -112,7 +112,7 @@ it('enforces a 60-second resend cooldown for the same email', function () {
     ])->assertTooManyRequests()
         ->assertHeader('Retry-After');
 
-    Mail::assertSent(QuoteEmailVerificationMail::class, 1);
+    Mail::assertQueued(QuoteEmailVerificationMail::class, 1);
 });
 
 it('invalidates the code after 5 wrong guesses and clears cooldown so the buyer can request a fresh code', function () {
@@ -126,7 +126,7 @@ it('invalidates the code after 5 wrong guesses and clears cooldown so the buyer 
     ])->assertOk();
 
     $sentCode = null;
-    Mail::assertSent(QuoteEmailVerificationMail::class, function (QuoteEmailVerificationMail $mail) use (&$sentCode): bool {
+    Mail::assertQueued(QuoteEmailVerificationMail::class, function (QuoteEmailVerificationMail $mail) use (&$sentCode): bool {
         $sentCode = $mail->code;
 
         return true;
@@ -173,7 +173,7 @@ it('preserves a valid OTP if downstream product validation fails so the buyer ca
     ])->assertOk();
 
     $sentCode = null;
-    Mail::assertSent(QuoteEmailVerificationMail::class, function (QuoteEmailVerificationMail $mail) use (&$sentCode): bool {
+    Mail::assertQueued(QuoteEmailVerificationMail::class, function (QuoteEmailVerificationMail $mail) use (&$sentCode): bool {
         $sentCode = $mail->code;
 
         return true;

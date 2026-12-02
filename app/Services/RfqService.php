@@ -250,7 +250,7 @@ class RfqService
         $emailSent = true;
 
         try {
-            Mail::to($updated->customer_email)->send(new RfqSupplyNoticeMail($updated, $mode, $actionUrl));
+            Mail::to($updated->customer_email)->queue(new RfqSupplyNoticeMail($updated, $mode, $actionUrl));
         } catch (Throwable $exception) {
             $emailSent = false;
             Log::error('Failed to send RFQ supply notice email to customer.', [

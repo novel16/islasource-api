@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Policies\PersonalAccessTokenPolicy;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
@@ -26,6 +27,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Model::preventLazyLoading(! $this->app->isProduction());
+
         Gate::policy(PersonalAccessToken::class, PersonalAccessTokenPolicy::class);
 
         RateLimiter::for('admin-login', function (Request $request): array {
@@ -44,7 +47,16 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('admin-heavy', fn (Request $request): Limit => Limit::perMinute(20)->by('admin:'.$request->user()->getAuthIdentifier()));
 
-        RateLimiter::for('public-catalog', fn (Request $request): Limit => Limit::perMinute(300)->by('ip:'.$request->ip()));
+        RateLimiter::for('public-catalog', function (Request $request): Limit {
+            $configuredSsrKey = trim((string) config('services.ssr.key', ''));
+            $providedSsrKey = trim((string) $request->header('X-IslaSource-SSR-Key', ''));
+
+            if ($configuredSsrKey !== '' && $providedSsrKey !== '' && hash_equals($configuredSsrKey, $providedSsrKey)) {
+                return Limit::none();
+            }
+
+            return Limit::perMinute(1000)->by('ip:'.$request->ip());
+        });
 
         RateLimiter::for('quote-otp', function (Request $request): array {
             $email = $request->input('email');

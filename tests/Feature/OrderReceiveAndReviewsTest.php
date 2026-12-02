@@ -69,7 +69,7 @@ it('lets a guest confirm order received only when Dispatched with confirmed=true
 
     expect($order->fresh()->completed_at)->not->toBeNull();
 
-    Mail::assertSent(
+    Mail::assertQueued(
         OrderAdminAlertMail::class,
         fn (OrderAdminAlertMail $mail): bool => $mail->hasTo('owner@islasource.test')
             && str_contains($mail->envelope()->subject, $order->reference),

@@ -301,8 +301,8 @@ it('emails the customer with their reference number and notifies only active adm
     $reference = $response->json('data.reference');
     $rfq = Rfq::query()->where('reference', $reference)->firstOrFail();
 
-    Mail::assertSent(RfqReceivedCustomerMail::class, 1);
-    Mail::assertSent(RfqReceivedCustomerMail::class, function (RfqReceivedCustomerMail $mail) use ($reference): bool {
+    Mail::assertQueued(RfqReceivedCustomerMail::class, 1);
+    Mail::assertQueued(RfqReceivedCustomerMail::class, function (RfqReceivedCustomerMail $mail) use ($reference): bool {
         $html = $mail->render();
 
         return $mail->hasTo('maia@example.com')
@@ -312,8 +312,8 @@ it('emails the customer with their reference number and notifies only active adm
             && str_contains($html, '3.5 kg');
     });
 
-    Mail::assertSent(RfqReceivedAdminMail::class, 2);
-    Mail::assertSent(RfqReceivedAdminMail::class, function (RfqReceivedAdminMail $mail) use ($activeAdminOne, $rfq, $reference): bool {
+    Mail::assertQueued(RfqReceivedAdminMail::class, 2);
+    Mail::assertQueued(RfqReceivedAdminMail::class, function (RfqReceivedAdminMail $mail) use ($activeAdminOne, $rfq, $reference): bool {
         $html = $mail->render();
 
         return $mail->hasTo($activeAdminOne->email)
@@ -322,9 +322,9 @@ it('emails the customer with their reference number and notifies only active adm
             && str_contains($html, 'maia@example.com')
             && str_contains($html, '/rfqs/'.$rfq->id);
     });
-    Mail::assertSent(RfqReceivedAdminMail::class, fn (RfqReceivedAdminMail $mail): bool => $mail->hasTo($activeAdminTwo->email));
-    Mail::assertNotSent(RfqReceivedAdminMail::class, fn (RfqReceivedAdminMail $mail): bool => $mail->hasTo($inactiveAdmin->email));
-    Mail::assertNotSent(RfqReceivedAdminMail::class, fn (RfqReceivedAdminMail $mail): bool => $mail->hasTo($regularUser->email));
+    Mail::assertQueued(RfqReceivedAdminMail::class, fn (RfqReceivedAdminMail $mail): bool => $mail->hasTo($activeAdminTwo->email));
+    Mail::assertNotQueued(RfqReceivedAdminMail::class, fn (RfqReceivedAdminMail $mail): bool => $mail->hasTo($inactiveAdmin->email));
+    Mail::assertNotQueued(RfqReceivedAdminMail::class, fn (RfqReceivedAdminMail $mail): bool => $mail->hasTo($regularUser->email));
 });
 
 it('still saves the guest quote request if email delivery fails', function () {

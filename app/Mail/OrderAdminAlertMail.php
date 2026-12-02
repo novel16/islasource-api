@@ -5,21 +5,29 @@ namespace App\Mail;
 use App\Models\Order;
 use App\Models\OrderReview;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
 
-class OrderAdminAlertMail extends Mailable
+class OrderAdminAlertMail extends Mailable implements ShouldQueue
 {
     use Queueable, SerializesModels;
 
+    public int $tries = 3;
+
+    /** @var array<int, int> */
+    public array $backoff = [10, 60, 180];
+
     public function __construct(
-        public readonly Order $order,
-        public readonly string $adminUrl,
-        public readonly string $alertType,
-        public readonly ?OrderReview $review = null,
-    ) {}
+        public Order $order,
+        public string $adminUrl,
+        public string $alertType,
+        public ?OrderReview $review = null,
+    ) {
+        $this->afterCommit();
+    }
 
     public function envelope(): Envelope
     {
@@ -32,6 +40,8 @@ class OrderAdminAlertMail extends Mailable
 
     public function content(): Content
     {
+        $this->review?->loadMissing('items');
+
         return new Content(
             view: 'mail.order-admin-alert',
             text: 'mail.order-admin-alert-text',

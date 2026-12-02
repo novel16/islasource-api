@@ -49,4 +49,8 @@ return [
         'timeout' => (int) env('GEMINI_TIMEOUT', 20),
     ],
 
+    'ssr' => [
+        'key' => env('INTERNAL_SSR_KEY'),
+    ],
+
 ];

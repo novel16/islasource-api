@@ -79,7 +79,7 @@ it('saves Ceres/Trucking dispatch details and photo on Dispatched transition and
         ->assertJsonPath('data.dispatch_eta', 'Today ~5:30 PM at Cebu North Bus Terminal')
         ->assertJsonPath('data.dispatch_photo', $uploadedPhoto);
 
-    Mail::assertSent(OrderStatusUpdatedMail::class, function (OrderStatusUpdatedMail $mail): bool {
+    Mail::assertQueued(OrderStatusUpdatedMail::class, function (OrderStatusUpdatedMail $mail): bool {
         $html = $mail->render();
 
         return $mail->hasTo('buyer@example.test')
@@ -151,7 +151,7 @@ it('marks a paid order as Refunded, notifies customer, and excludes it from net 
         ->assertJsonPath('data.payment_status', 'Refunded')
         ->assertJsonPath('data.refund_reason', 'Typhoon Coast Guard suspension — full QR Ph refund sent (Ref #GC9912).');
 
-    Mail::assertSent(OrderStatusUpdatedMail::class, fn (OrderStatusUpdatedMail $m): bool => $m->hasTo('refund@example.test') && str_contains($m->render(), 'GC9912'));
+    Mail::assertQueued(OrderStatusUpdatedMail::class, fn (OrderStatusUpdatedMail $m): bool => $m->hasTo('refund@example.test') && str_contains($m->render(), 'GC9912'));
 
     $this->withToken($token)
         ->getJson('/api/v1/admin/reports/sales')
@@ -214,5 +214,5 @@ it('accepts raster photo attachments on both admin and guest order messages and 
         ->assertUnprocessable()
         ->assertJsonValidationErrors('attachment');
 
-    Mail::assertSent(OrderMessageNotificationMail::class, 2);
+    Mail::assertQueued(OrderMessageNotificationMail::class, 2);
 });

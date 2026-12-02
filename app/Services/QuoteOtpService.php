@@ -78,7 +78,7 @@ class QuoteOtpService
         );
 
         try {
-            Mail::to($normalized)->send(new QuoteEmailVerificationMail(
+            Mail::to($normalized)->queue(new QuoteEmailVerificationMail(
                 customerName: trim($customerName),
                 code: $code,
                 validMinutes: (int) (self::TTL_SECONDS / 60),

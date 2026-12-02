@@ -4,6 +4,7 @@ namespace App\Services\Admin;
 
 use App\Models\Product;
 use App\Models\ProductSlug;
+use App\Services\PublicCatalogService;
 use Closure;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -47,7 +48,7 @@ class ProductService
     /** @param array<string, mixed> $attributes */
     public function create(array $attributes): Product
     {
-        return $this->withSlugTransaction(function () use ($attributes): Product {
+        $created = $this->withSlugTransaction(function () use ($attributes): Product {
             $hasGallery = array_key_exists('gallery_images', $attributes);
             $gallery = $hasGallery && is_array($attributes['gallery_images']) ? $attributes['gallery_images'] : [];
             unset($attributes['gallery_images']);
@@ -61,12 +62,16 @@ class ProductService
 
             return $product->refresh()->load(['slugs', 'galleryImages']);
         });
+
+        PublicCatalogService::clearCategoryCountsCache();
+
+        return $created;
     }
 
     /** @param array<string, mixed> $attributes */
     public function update(Product $product, array $attributes): Product
     {
-        return $this->withSlugTransaction(function () use ($product, $attributes): Product {
+        $updated = $this->withSlugTransaction(function () use ($product, $attributes): Product {
             $hasGallery = array_key_exists('gallery_images', $attributes);
             $gallery = $hasGallery && is_array($attributes['gallery_images']) ? $attributes['gallery_images'] : [];
             unset($attributes['gallery_images']);
@@ -81,6 +86,10 @@ class ProductService
 
             return $product->refresh()->load(['slugs', 'galleryImages']);
         });
+
+        PublicCatalogService::clearCategoryCountsCache();
+
+        return $updated;
     }
 
     public function archive(Product $product): void
@@ -88,16 +97,20 @@ class ProductService
         DB::transaction(function () use ($product): void {
             Product::query()->lockForUpdate()->findOrFail($product->id)->delete();
         });
+        PublicCatalogService::clearCategoryCountsCache();
     }
 
     public function restore(Product $product): Product
     {
-        return DB::transaction(function () use ($product): Product {
+        $restored = DB::transaction(function () use ($product): Product {
             $product = Product::onlyTrashed()->lockForUpdate()->findOrFail($product->id);
             $product->restore();
 
             return $product->refresh()->load(['slugs', 'galleryImages']);
         });
+        PublicCatalogService::clearCategoryCountsCache();
+
+        return $restored;
     }
 
     /** @param Closure(): Product $operation */

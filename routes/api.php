@@ -19,6 +19,7 @@ use App\Http\Controllers\Api\V1\PublicCatalog\PublicBlogPostController;
 use App\Http\Controllers\Api\V1\PublicCatalog\PublicProductController;
 use App\Http\Controllers\Api\V1\PublicCatalog\PublicSiteSettingController;
 use App\Http\Controllers\Api\V1\Webhooks\PayMongoWebhookController;
+use App\Http\Middleware\CachePublicResponse;
 use App\Http\Middleware\EnsureActiveAdmin;
 use App\Http\Middleware\PreventAuthResponseCaching;
 use App\Models\Product;
@@ -46,20 +47,19 @@ Route::bind('archivedProduct', fn (string $id): Product => Product::onlyTrashed(
 
 Route::prefix('v1')->name('api.v1.')
     ->group(function (): void {
-        Route::get('/site-settings', [PublicSiteSettingController::class, 'show'])
-            ->middleware('throttle:public-catalog')->name('site-settings.show');
+        Route::middleware([CachePublicResponse::class, 'throttle:public-catalog'])->group(function (): void {
+            Route::get('/site-settings', [PublicSiteSettingController::class, 'show'])->name('site-settings.show');
+            Route::get('/seafood', [PublicProductController::class, 'index'])->name('seafood.index');
+            Route::get('/seafood/{slug}', [PublicProductController::class, 'show'])
+                ->where('slug', '[a-z0-9-]+')->name('seafood.show');
+            Route::get('/seafood/{slug}/reviews', [PublicProductController::class, 'reviews'])
+                ->where('slug', '[a-z0-9-]+')->name('seafood.reviews');
+            Route::get('/blog', [PublicBlogPostController::class, 'index'])->name('blog.index');
+            Route::get('/blog/{slug}', [PublicBlogPostController::class, 'show'])
+                ->where('slug', '[a-z0-9-]+')->name('blog.show');
+        });
         Route::post('/assistant/chat', AssistantChatController::class)
             ->middleware([PreventAuthResponseCaching::class, 'throttle:assistant-chat'])->name('assistant.chat');
-        Route::get('/seafood', [PublicProductController::class, 'index'])
-            ->middleware('throttle:public-catalog')->name('seafood.index');
-        Route::get('/seafood/{slug}', [PublicProductController::class, 'show'])
-            ->where('slug', '[a-z0-9-]+')->middleware('throttle:public-catalog')->name('seafood.show');
-        Route::get('/seafood/{slug}/reviews', [PublicProductController::class, 'reviews'])
-            ->where('slug', '[a-z0-9-]+')->middleware('throttle:public-catalog')->name('seafood.reviews');
-        Route::get('/blog', [PublicBlogPostController::class, 'index'])
-            ->middleware('throttle:public-catalog')->name('blog.index');
-        Route::get('/blog/{slug}', [PublicBlogPostController::class, 'show'])
-            ->where('slug', '[a-z0-9-]+')->middleware('throttle:public-catalog')->name('blog.show');
         Route::post('/quote-requests/send-code', [GuestRfqController::class, 'sendCode'])
             ->middleware([PreventAuthResponseCaching::class, 'throttle:quote-otp'])->name('quote-requests.send-code');
         Route::post('/quote-requests', [GuestRfqController::class, 'store'])

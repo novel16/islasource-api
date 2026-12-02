@@ -178,7 +178,7 @@ it('rejects sending a Draft when any available item has zero unit cost or terms 
         ->assertUnprocessable()
         ->assertJsonValidationErrors('items');
 
-    Mail::assertNothingSent();
+    Mail::assertNothingQueued();
     $this->assertDatabaseHas('quotations', ['id' => $draft['id'], 'status' => 'Draft']);
 });
 
@@ -219,7 +219,7 @@ it('sends quotation via Gmail mail without leaking private cost or markup, locks
     expect($shareUrl)->toMatch('#^http://localhost:3000/quote/[A-Za-z0-9]{64}$#');
     $this->assertDatabaseHas('rfqs', ['id' => $rfq->id, 'status' => 'Quoted']);
 
-    Mail::assertSent(QuotationSentMail::class, function (QuotationSentMail $mail) use ($shareUrl): bool {
+    Mail::assertQueued(QuotationSentMail::class, function (QuotationSentMail $mail) use ($shareUrl): bool {
         $html = $mail->render();
 
         return $mail->hasTo('maia@example.com')

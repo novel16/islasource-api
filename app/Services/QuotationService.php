@@ -626,7 +626,7 @@ class QuotationService
         }
 
         try {
-            Mail::to($quotation->rfq->customer_email)->send(new QuotationSentMail($quotation, $shareUrl));
+            Mail::to($quotation->rfq->customer_email)->queue(new QuotationSentMail($quotation, $shareUrl));
             $quotation->forceFill([
                 'last_emailed_at' => now(),
                 'last_email_error' => null,
@@ -643,12 +643,20 @@ class QuotationService
                 'exception' => $exception->getMessage(),
             ]);
 
-            $quotation->forceFill([
-                'last_email_error' => 'Email delivery failed. You can copy the quote link or retry sending.',
-            ])->save();
+            try {
+                $quotation->forceFill([
+                    'last_email_error' => 'Email delivery failed. You can copy the quote link or retry sending.',
+                ])->save();
+                $quotation = $quotation->refresh()->load(['rfq.quotations', 'items']);
+            } catch (Throwable $saveException) {
+                Log::error('Failed to persist quotation email delivery error.', [
+                    'quotation_id' => $quotation->id,
+                    'exception' => $saveException->getMessage(),
+                ]);
+            }
 
             return [
-                'quotation' => $quotation->refresh()->load(['rfq.quotations', 'items']),
+                'quotation' => $quotation,
                 'email_sent' => false,
             ];
         }
