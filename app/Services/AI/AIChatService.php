@@ -44,13 +44,13 @@ class AIChatService
         $verifiedPreviousId = $this->verifiedInteractionId($resolvedSessionToken, $interactionId);
 
         if (trim((string) config('services.gemini.api_key', '')) === '') {
-            return $this->fallbackResponse($public, $resolvedSessionToken);
+            return $this->fallbackResponse($public, $resolvedSessionToken, $message);
         }
 
         if (! $this->consumeGlobalBudget()) {
             Log::warning('IslaSource AI assistant global budget ceiling reached.');
 
-            return $this->fallbackResponse($public, $resolvedSessionToken);
+            return $this->fallbackResponse($public, $resolvedSessionToken, $message);
         }
 
         $systemInstruction = $this->buildSystemInstruction($public);
@@ -108,7 +108,7 @@ class AIChatService
         } catch (Throwable $exception) {
             Log::warning('IslaSource AI assistant exception', ['error' => $exception->getMessage()]);
 
-            return $this->fallbackResponse($public, $resolvedSessionToken);
+            return $this->fallbackResponse($public, $resolvedSessionToken, $message);
         }
 
         if ($response['status_code'] !== 200 || $response['function_calls'] !== [] || $response['text'] === '') {
@@ -117,7 +117,7 @@ class AIChatService
                 'error' => $response['error'],
             ]);
 
-            return $this->fallbackResponse($public, $resolvedSessionToken);
+            return $this->fallbackResponse($public, $resolvedSessionToken, $message);
         }
 
         if ($response['id'] !== null) {
@@ -153,7 +153,14 @@ class AIChatService
         $phoneLine = $phone !== '' ? " | Phone: {$phone}" : '';
 
         return <<<PROMPT
-You are IslaSource AI, the official customer AI assistant for {$business} (Base: Bantayan Island | Email: {$email}{$phoneLine}). Always be transparent that you are an AI assistant when asked. Reply naturally in the customer's language (Taglish, English, Tagalog, or friendly Cebuano terms like buwad/presko). Keep answers concise, warm, and easy to scan with short bullets.{$advisory}
+You are IslaSource AI, the official customer AI assistant for {$business} (Base: Bantayan Island | Email: {$email}{$phoneLine}). Always be transparent that you are an AI assistant when asked. Keep answers concise, warm, and easy to scan with short bullets.{$advisory}
+
+STRICT LANGUAGE MATCHING RULE:
+- Always mirror the exact language of the customer's latest message:
+  * Cebuano / Bisaya / Bislish input → reply naturally in fluent Cebuano / Bisaya (never default to Tagalog).
+  * Tagalog / Taglish input → reply naturally in Tagalog / Taglish.
+  * English input → reply strictly in clear, polite English (do not mix in Tagalog words like "po").
+- If the customer switches language mid-conversation, switch immediately to match their latest message.
 
 STRICT LOCATION RULE:
 - Always state our base location strictly as "Bantayan Island" only. NEVER mention specific barangay or street addresses such as "Baod" or "Baod, Bantayan, Cebu".
@@ -203,16 +210,44 @@ PROMPT;
      * @param  array<string, mixed>  $public
      * @return array{reply: string, interaction_id: null, session_token: string, fallback: true}
      */
-    private function fallbackResponse(array $public, string $sessionToken): array
+    private function fallbackResponse(array $public, string $sessionToken, string $message = ''): array
     {
         $email = (string) ($public['contact_email'] ?? 'islasource.support@gmail.com');
 
+        $reply = match ($this->detectMessageLanguage($message)) {
+            'ceb' => "Pasayloa, medyo busy o naka-limit ang IslaSource AI karon.\n\n• Alang sa libreng quotation ug presyo karong adlawa, adto sa /request-quote o /seafood\n• Alang sa delivery ug Cebu bus/trucking FAQ, tan-awa ang /how-it-works\n• Pwede sab ka mo-email direkta sa `{$email}`.",
+            'tl' => "Pasensya na po, medyo abala o naka-limit ang IslaSource AI ngayong sandali.\n\n• Para sa libreng quotation at presyo ngayong araw, pumunta sa /request-quote o /seafood\n• Para sa delivery & Cebu bus/trucking FAQ, tingnan ang /how-it-works\n• Pwede rin kaming i-email direkta sa `{$email}`.",
+            default => "Sorry, IslaSource AI is temporarily busy or at its limit right now.\n\n• For a free quotation and today's confirmed pricing, visit /request-quote or /seafood\n• For delivery and Cebu bus/trucking rules, check /how-it-works\n• You can also email us directly at `{$email}`.",
+        };
+
         return [
-            'reply' => "Pasensya na po, medyo abala o naka-limit ang IslaSource AI ngayong sandali.\n\n• Para sa libreng quotation at presyo ngayong araw, pumunta sa /request-quote o /seafood\n• Para sa delivery & Cebu bus/trucking FAQ, tingnan ang /how-it-works\n• Pwede rin kaming i-email direkta sa `{$email}`.",
+            'reply' => $reply,
             'interaction_id' => null,
             'session_token' => $sessionToken,
             'fallback' => true,
         ];
+    }
+
+    private function detectMessageLanguage(string $message): string
+    {
+        $cebMatches = preg_match_all(
+            '/\b(?:unsa|unsaon|tagpila|pila|asa|kanus-?a|kinsa|ngano|naa|walay|dili|dli|palihug|palihog|maayong|paingon|padulong|daghang|kaayo|inyong|inyo|among|nako|nimo|ganahan|karong|adlawa|tan-awa|buwad|presko|ug)\b/iu',
+            $message,
+        );
+        $tlMatches = preg_match_all(
+            '/\b(?:ano|anong|paano|magkano|saan|kailan|sino|bakit|meron|mayroon|hindi|paki|po|opo|namin|natin|kayo|kami|tayo|niyo|ngayon|papunta|papuntang|pumunta|tingnan|gusto|mag-order|magkano)\b/iu',
+            $message,
+        );
+
+        if ($cebMatches > 0 && $cebMatches >= $tlMatches) {
+            return 'ceb';
+        }
+
+        if ($tlMatches > 0) {
+            return 'tl';
+        }
+
+        return 'en';
     }
 
     private function consumeGlobalBudget(): bool
