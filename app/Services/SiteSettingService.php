@@ -13,6 +13,8 @@ class SiteSettingService
 {
     public const string CACHE_KEY = 'site_settings:v1';
 
+    public const int MAX_HERO_SLIDES = 5;
+
     public const array ALLOWED_BUILTIN_IMAGES = [
         '/images/hero-seafood.jpg',
         '/images/island.jpg',
@@ -56,6 +58,28 @@ class SiteSettingService
                 'hero_image' => '/images/hero-seafood.jpg',
                 'hero_image_alt' => 'Fresh whole fish displayed on a bed of ice',
                 'hero_caption' => 'The good things come from the sea.',
+                'hero_slides' => [
+                    [
+                        'image' => '/images/hero-seafood.jpg',
+                        'alt' => 'Fresh whole fish displayed on a bed of ice',
+                        'caption' => 'Fresh whole catch on ice · Bantayan Island',
+                    ],
+                    [
+                        'image' => '/images/crab.jpg',
+                        'alt' => 'Fresh Bantayan Island blue crabs ready for quoting',
+                        'caption' => 'Alimasag & island shellfish · Sourced to order',
+                    ],
+                    [
+                        'image' => '/images/dried-fish.jpg',
+                        'alt' => 'Sun-dried Bantayan danggit and buwad',
+                        'caption' => 'Sun-dried Bantayan buwad · Island trucking ready',
+                    ],
+                    [
+                        'image' => '/images/island.jpg',
+                        'alt' => 'Coastal mangrove boardwalk on Bantayan Island, Cebu',
+                        'caption' => 'Direct from Bantayan Island fisherfolk partners',
+                    ],
+                ],
                 'story_heading' => "Your connection\nto the source.",
                 'story_paragraphs' => [
                     'We’re a seafood sourcing and resale business based in Bantayan Island, Cebu. We work directly with local fishermen and suppliers to find seafood for home cooks, restaurants, and resellers.',
@@ -156,6 +180,23 @@ class SiteSettingService
                     $defaults['homepage'],
                     array_intersect_key($stored['homepage'], $defaults['homepage']),
                 );
+
+                $storedSlides = $stored['homepage']['hero_slides'] ?? null;
+                if (is_array($storedSlides) && $storedSlides !== []) {
+                    $normalizedSlides = $this->normalizeStoredHeroSlides($storedSlides);
+                    $merged['homepage']['hero_slides'] = $normalizedSlides !== []
+                        ? $normalizedSlides
+                        : $defaults['homepage']['hero_slides'];
+                } elseif (
+                    is_string($merged['homepage']['hero_image'] ?? null)
+                    && $merged['homepage']['hero_image'] !== $defaults['homepage']['hero_image']
+                ) {
+                    $merged['homepage']['hero_slides'] = [[
+                        'image' => $merged['homepage']['hero_image'],
+                        'alt' => (string) ($merged['homepage']['hero_image_alt'] ?? $defaults['homepage']['hero_image_alt']),
+                        'caption' => (string) ($merged['homepage']['hero_caption'] ?? ''),
+                    ]];
+                }
             }
 
             if (isset($stored['terms_sections']) && is_array($stored['terms_sections']) && count($stored['terms_sections']) === count(self::LOCKED_TERM_SECTIONS)) {
@@ -279,6 +320,10 @@ class SiteSettingService
             'homepage.hero_image' => ['required', 'string', $imageRule],
             'homepage.hero_image_alt' => ['required', 'string', 'max:160'],
             'homepage.hero_caption' => ['present', 'nullable', 'string', 'max:140'],
+            'homepage.hero_slides' => ['sometimes', 'array', 'min:1', 'max:'.self::MAX_HERO_SLIDES],
+            'homepage.hero_slides.*.image' => ['required', 'string', $imageRule],
+            'homepage.hero_slides.*.alt' => ['required', 'string', 'max:160'],
+            'homepage.hero_slides.*.caption' => ['nullable', 'string', 'max:140'],
             'homepage.story_heading' => ['required', 'string', 'max:140'],
             'homepage.story_paragraphs' => ['required', 'array', 'min:1', 'max:5'],
             'homepage.story_paragraphs.*' => ['required', 'string', 'max:600'],
@@ -305,6 +350,42 @@ class SiteSettingService
         }
 
         $validated = Validator::make($input, $rules)->validate();
+
+        $current = $this->all();
+        $heroImage = trim((string) $validated['homepage']['hero_image']);
+        $heroImageAlt = trim((string) $validated['homepage']['hero_image_alt']);
+        $heroCaption = trim((string) ($validated['homepage']['hero_caption'] ?? ''));
+
+        if (isset($validated['homepage']['hero_slides']) && is_array($validated['homepage']['hero_slides'])) {
+            $heroSlides = array_values(array_map(
+                static fn (array $slide): array => [
+                    'image' => trim((string) $slide['image']),
+                    'alt' => trim((string) $slide['alt']),
+                    'caption' => trim((string) ($slide['caption'] ?? '')),
+                ],
+                $validated['homepage']['hero_slides'],
+            ));
+
+            // Backward compatibility: if a legacy caller modified hero_image directly without touching hero_slides[0]
+            $previousHeroImage = (string) ($current['homepage']['hero_image'] ?? '');
+            if ($heroImage !== $previousHeroImage && $heroImage !== $heroSlides[0]['image']) {
+                $heroSlides[0]['image'] = $heroImage;
+            } else {
+                $heroImage = $heroSlides[0]['image'];
+                $heroImageAlt = $heroSlides[0]['alt'];
+                $heroCaption = $heroSlides[0]['caption'];
+            }
+        } else {
+            $existingSlides = is_array($current['homepage']['hero_slides'] ?? null)
+                ? $current['homepage']['hero_slides']
+                : self::defaults()['homepage']['hero_slides'];
+            $heroSlides = $existingSlides;
+            $heroSlides[0] = [
+                'image' => $heroImage,
+                'alt' => $heroImageAlt,
+                'caption' => $heroCaption,
+            ];
+        }
 
         $sections = [];
         foreach (self::LOCKED_TERM_SECTIONS as $index => $locked) {
@@ -339,9 +420,10 @@ class SiteSettingService
                 'hero_eyebrow' => trim((string) $validated['homepage']['hero_eyebrow']),
                 'hero_headline' => trim((string) $validated['homepage']['hero_headline']),
                 'hero_subtext' => trim((string) $validated['homepage']['hero_subtext']),
-                'hero_image' => trim((string) $validated['homepage']['hero_image']),
-                'hero_image_alt' => trim((string) $validated['homepage']['hero_image_alt']),
-                'hero_caption' => trim((string) ($validated['homepage']['hero_caption'] ?? '')),
+                'hero_image' => $heroImage,
+                'hero_image_alt' => $heroImageAlt,
+                'hero_caption' => $heroCaption,
+                'hero_slides' => $heroSlides,
                 'story_heading' => trim((string) $validated['homepage']['story_heading']),
                 'story_paragraphs' => array_values(array_map(
                     fn (string $p): string => trim($p),
@@ -352,6 +434,33 @@ class SiteSettingService
             ],
             'terms_sections' => $sections,
         ];
+    }
+
+    /**
+     * @param  array<int, mixed>  $rawSlides
+     * @return array<int, array{image: string, alt: string, caption: string}>
+     */
+    private function normalizeStoredHeroSlides(array $rawSlides): array
+    {
+        $slides = [];
+        foreach (array_slice($rawSlides, 0, self::MAX_HERO_SLIDES) as $entry) {
+            if (! is_array($entry)) {
+                continue;
+            }
+
+            $image = trim((string) ($entry['image'] ?? ''));
+            if ($image === '' || ! self::isValidSiteImage($image)) {
+                continue;
+            }
+
+            $slides[] = [
+                'image' => $image,
+                'alt' => trim((string) ($entry['alt'] ?? 'Fresh Bantayan Island seafood')),
+                'caption' => trim((string) ($entry['caption'] ?? '')),
+            ];
+        }
+
+        return $slides;
     }
 
     private function cleanNumber(float|int|string $value): int|float

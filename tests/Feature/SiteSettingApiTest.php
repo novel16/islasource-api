@@ -169,3 +169,72 @@ it('rejects untrusted image URLs or tampered policy section IDs on PUT /api/v1/a
         ->assertUnprocessable()
         ->assertJsonValidationErrors('terms_sections.2.id');
 });
+
+it('persists validated homepage hero_slides up to 5 slides, syncs slide 1 to hero_image, and rejects untrusted slide URLs or >5 slides', function () {
+    $token = settingsAdminToken();
+
+    // Defaults expose curated multi-slide carousel publicly
+    $publicDefault = $this->getJson('/api/v1/site-settings')->assertOk()->json('data');
+    expect($publicDefault['homepage']['hero_slides'])->toBeArray()->toHaveCount(4);
+    expect($publicDefault['homepage']['hero_slides'][0]['image'])->toBe('/images/hero-seafood.jpg');
+
+    $payload = $this->withToken($token)->getJson('/api/v1/admin/settings')->assertOk()->json('data');
+
+    // Reject untrusted external slide URL
+    $badUrl = $payload;
+    $badUrl['homepage']['hero_slides'] = [
+        ['image' => 'https://evil.example/banner.jpg', 'alt' => 'Bad slide', 'caption' => ''],
+    ];
+    $this->withToken($token)
+        ->putJson('/api/v1/admin/settings', $badUrl)
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('homepage.hero_slides.0.image');
+
+    // Reject >5 slides
+    $tooMany = $payload;
+    $tooMany['homepage']['hero_slides'] = array_fill(0, 6, [
+        'image' => '/images/crab.jpg',
+        'alt' => 'Fresh crabs',
+        'caption' => 'Crab slide',
+    ]);
+    $this->withToken($token)
+        ->putJson('/api/v1/admin/settings', $tooMany)
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('homepage.hero_slides');
+
+    // Save 3 valid slides (including uploaded /storage/products/ slide as #1) and verify slide #1 syncs to hero_image
+    $valid = $payload;
+    $valid['homepage']['hero_slides'] = [
+        [
+            'image' => '/storage/products/banner_slide_01.webp',
+            'alt' => 'Morning catch from Bantayan',
+            'caption' => 'Fresh morning catch · Bantayan Island',
+        ],
+        [
+            'image' => '/images/crab.jpg',
+            'alt' => 'Blue swimmer crabs',
+            'caption' => 'Alimasag · Sourced on request',
+        ],
+        [
+            'image' => '/images/dried-fish.jpg',
+            'alt' => 'Sun-dried danggit buwad',
+            'caption' => '',
+        ],
+    ];
+
+    $saved = $this->withToken($token)
+        ->putJson('/api/v1/admin/settings', $valid)
+        ->assertOk()
+        ->assertJsonCount(3, 'data.homepage.hero_slides')
+        ->assertJsonPath('data.homepage.hero_image', '/storage/products/banner_slide_01.webp')
+        ->assertJsonPath('data.homepage.hero_image_alt', 'Morning catch from Bantayan')
+        ->assertJsonPath('data.homepage.hero_caption', 'Fresh morning catch · Bantayan Island')
+        ->json('data');
+
+    expect($saved['homepage']['hero_slides'][2]['caption'])->toBe('');
+
+    $this->getJson('/api/v1/site-settings')
+        ->assertOk()
+        ->assertJsonCount(3, 'data.homepage.hero_slides')
+        ->assertJsonPath('data.homepage.hero_slides.0.image', '/storage/products/banner_slide_01.webp');
+});
