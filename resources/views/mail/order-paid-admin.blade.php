@@ -11,13 +11,13 @@
             <td style="padding:24px 28px;background:#1e4d40;color:#ffffff;">
                 <div style="font-size:12px;letter-spacing:1.4px;text-transform:uppercase;opacity:0.85;">IslaSource Admin Notification</div>
                 <h1 style="margin:8px 0 0;font-size:22px;font-weight:700;">Full Payment Verified — Ready to Source</h1>
-                <p style="margin:6px 0 0;font-size:13px;opacity:0.9;">{{ $order->reference }} · {{ $formatPeso($order->paid_centavos) }} via QR Ph</p>
+                <p style="margin:6px 0 0;font-size:13px;opacity:0.9;">{{ $order->reference }} · {{ $formatPeso($order->paid_centavos) }} via {{ $paymentMethodLabel }}</p>
             </td>
         </tr>
         <tr>
             <td style="padding:24px 28px;">
                 <p style="margin:0 0 16px;color:#4a5a52;">
-                    PayMongo confirmed full QR Ph payment for <strong>{{ $order->customer_name }}</strong>@if($paidAtManila) ({{ $paidAtManila }})@endif. This order is now marked <strong>Processing</strong>.
+                    Full <strong>{{ $paymentMethodLabel }}</strong> payment for <strong>{{ $order->customer_name }}</strong> has been verified @if(! empty($paymentReference)) (Ref: {{ $paymentReference }}) @endif @if($paidAtManila) ({{ $paidAtManila }}) @endif. This order is now marked <strong>Processing</strong>.
                 </p>
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="6" style="font-size:13px;margin-bottom:18px;background:#f5f7f3;border-radius:8px;padding:12px 14px;">
                     <tr><td style="width:140px;color:#5d6f64;">Customer</td><td><strong>{{ $order->customer_name }}</strong></td></tr>

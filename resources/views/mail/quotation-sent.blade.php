@@ -69,7 +69,7 @@
                         <td style="text-align:right;">{{ $quotation->delivery_centavos > 0 ? $formatPeso($quotation->delivery_centavos) : 'Free' }}</td>
                     </tr>
                     <tr>
-                        <td style="padding-top:10px;border-top:1px solid #dfe5da;font-weight:700;font-size:16px;">Total quotation (Full payment via QR Ph)</td>
+                        <td style="padding-top:10px;border-top:1px solid #dfe5da;font-weight:700;font-size:16px;">Total quotation (100% upfront payment)</td>
                         <td style="padding-top:10px;border-top:1px solid #dfe5da;text-align:right;font-weight:700;font-size:16px;color:#1e4d40;">{{ $formatPeso($quotation->total_centavos) }}</td>
                     </tr>
                 </table>

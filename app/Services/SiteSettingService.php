@@ -49,6 +49,22 @@ class SiteSettingService
             'default_validity_hours' => Quotation::DEFAULT_VALIDITY_HOURS,
             'default_quotation_terms' => Quotation::DEFAULT_TERMS,
             'ai_assistant_enabled' => true,
+            'manual_payments' => [
+                'gcash' => [
+                    'enabled' => true,
+                    'account_name' => 'IslaSource Seafoods',
+                    'account_number' => '',
+                    'qr_image' => '',
+                    'instructions' => 'Scan the GCash QR code or copy the mobile number, send the exact order total, then upload your downloaded receipt or screenshot below.',
+                ],
+                'maya' => [
+                    'enabled' => true,
+                    'account_name' => 'IslaSource Seafoods',
+                    'account_number' => '',
+                    'qr_image' => '',
+                    'instructions' => 'Scan the Maya QR code or copy the mobile number, send the exact order total, then upload your downloaded receipt or screenshot below.',
+                ],
+            ],
             'homepage' => [
                 'advisory_enabled' => false,
                 'advisory_text' => '',
@@ -118,12 +134,12 @@ class SiteSettingService
                 [
                     'id' => 'payments-refunds',
                     'number' => '03',
-                    'title' => '100% upfront payment (PayMongo QR Ph) & refund policy',
+                    'title' => '100% upfront payment (GCash & Maya) & refund policy',
                     'paragraphs' => [
-                        'Submitting a quote request is free and carries no obligation. Once you accept a quotation, 100% full upfront payment via PayMongo QR Ph Hosted Checkout is required before we purchase your seafood from island suppliers. Cash on delivery (COD) and partial deposits are not offered.',
+                        'Submitting a quote request is free and carries no obligation. Once you accept a quotation, 100% full upfront payment via GCash or Maya (scan our static QR code or transfer to our listed mobile number on your private order page, then upload your receipt for admin verification) is required before we purchase your seafood from island suppliers. Cash on delivery (COD) and partial deposits are not offered.',
                     ],
                     'bullets' => [
-                        'Before supplier purchase: You may decline a quotation or cancel an unpaid order at no cost. If you have already paid via QR Ph and sudden rough seas or supply shortages prevent us from buying your catch, you may choose either a rescheduled catch date or a full refund.',
+                        'Before supplier purchase: You may decline a quotation or cancel an unpaid order at no cost. If you have already paid and sudden rough seas or supply shortages prevent us from buying your catch, you may choose either a rescheduled catch date or a full refund.',
                         'After supplier purchase & packing: Because fresh and frozen seafood are perishable and bought specifically for your confirmed order, paid orders that have already been procured from suppliers or packed on Bantayan Island are strictly non-cancellable and non-refundable.',
                     ],
                 ],
@@ -152,7 +168,7 @@ class SiteSettingService
                     'title' => 'Guest privacy & payment security',
                     'paragraphs' => [
                         'No customer account is required. We collect only your name, email address, mobile number, Cebu/Bantayan pickup location, and order notes to prepare quotations, coordinate terminal pickup, and send transactional email updates.',
-                        'QR Ph payments are processed directly by PayMongo on their encrypted checkout page. IslaSource Seafoods never sees or stores your bank login, card, or e-wallet PIN credentials, and we never sell your contact details to third parties.',
+                        'Uploaded GCash/Maya payment receipts are stored in private server storage accessible only to IslaSource Seafoods admins and your private order link. IslaSource Seafoods never asks for your MPIN, OTP, or wallet password, and we never sell your contact details to third parties.',
                     ],
                     'bullets' => [],
                 ],
@@ -218,6 +234,10 @@ class SiteSettingService
             $merged['island_min_kg'] = $this->cleanNumber($merged['island_min_kg']);
             $merged['cebu_min_kg'] = $this->cleanNumber($merged['cebu_min_kg']);
             $merged['ai_assistant_enabled'] = (bool) ($merged['ai_assistant_enabled'] ?? true);
+            $merged['manual_payments'] = $this->normalizeStoredManualPayments(
+                $stored['manual_payments'] ?? null,
+                $defaults['manual_payments'],
+            );
 
             return $merged;
         });
@@ -236,6 +256,7 @@ class SiteSettingService
             'island_min_kg' => $all['island_min_kg'],
             'cebu_min_kg' => $all['cebu_min_kg'],
             'ai_assistant_enabled' => (bool) $all['ai_assistant_enabled'],
+            'manual_payments' => $all['manual_payments'],
             'homepage' => $all['homepage'],
             'terms_sections' => $all['terms_sections'],
         ];
@@ -286,6 +307,15 @@ class SiteSettingService
             || preg_match('/\A\/storage\/products\/[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)\z/i', $value) === 1;
     }
 
+    public static function isValidQrImage(string $value): bool
+    {
+        if ($value === '') {
+            return true;
+        }
+
+        return preg_match('/\A\/storage\/products\/[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)\z/i', $value) === 1;
+    }
+
     /**
      * @param  array<string, mixed>  $input
      * @return array<string, mixed>
@@ -295,6 +325,15 @@ class SiteSettingService
         $imageRule = function (string $attribute, mixed $value, Closure $fail): void {
             if (! is_string($value) || ! self::isValidSiteImage(trim($value))) {
                 $fail('Select a built-in storefront image or upload a JPG, PNG, or WebP photo.');
+            }
+        };
+
+        $qrImageRule = function (string $attribute, mixed $value, Closure $fail): void {
+            if ($value === null || $value === '') {
+                return;
+            }
+            if (! is_string($value) || ! self::isValidQrImage(trim($value))) {
+                $fail('Upload a valid JPG, PNG, or WebP QR code image.');
             }
         };
 
@@ -311,6 +350,19 @@ class SiteSettingService
             'default_validity_hours' => ['required', 'integer', 'min:1', 'max:720'],
             'default_quotation_terms' => ['required', 'string', 'max:1000'],
             'ai_assistant_enabled' => ['sometimes', 'boolean'],
+            'manual_payments' => ['sometimes', 'array'],
+            'manual_payments.gcash' => ['sometimes', 'array'],
+            'manual_payments.gcash.enabled' => ['sometimes', 'boolean'],
+            'manual_payments.gcash.account_name' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'manual_payments.gcash.account_number' => ['sometimes', 'nullable', 'string', 'max:40'],
+            'manual_payments.gcash.qr_image' => ['sometimes', 'nullable', 'string', $qrImageRule],
+            'manual_payments.gcash.instructions' => ['sometimes', 'nullable', 'string', 'max:500'],
+            'manual_payments.maya' => ['sometimes', 'array'],
+            'manual_payments.maya.enabled' => ['sometimes', 'boolean'],
+            'manual_payments.maya.account_name' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'manual_payments.maya.account_number' => ['sometimes', 'nullable', 'string', 'max:40'],
+            'manual_payments.maya.qr_image' => ['sometimes', 'nullable', 'string', $qrImageRule],
+            'manual_payments.maya.instructions' => ['sometimes', 'nullable', 'string', 'max:500'],
             'homepage' => ['required', 'array'],
             'homepage.advisory_enabled' => ['required', 'boolean'],
             'homepage.advisory_text' => ['present', 'nullable', 'string', 'max:300'],
@@ -413,7 +465,13 @@ class SiteSettingService
             'default_quotation_terms' => trim((string) $validated['default_quotation_terms']),
             'ai_assistant_enabled' => array_key_exists('ai_assistant_enabled', $validated)
                 ? (bool) $validated['ai_assistant_enabled']
-                : (bool) ($this->all()['ai_assistant_enabled'] ?? true),
+                : (bool) ($current['ai_assistant_enabled'] ?? true),
+            'manual_payments' => $this->normalizeStoredManualPayments(
+                $validated['manual_payments'] ?? null,
+                is_array($current['manual_payments'] ?? null)
+                    ? $current['manual_payments']
+                    : self::defaults()['manual_payments'],
+            ),
             'homepage' => [
                 'advisory_enabled' => (bool) $validated['homepage']['advisory_enabled'],
                 'advisory_text' => trim((string) ($validated['homepage']['advisory_text'] ?? '')),
@@ -461,6 +519,32 @@ class SiteSettingService
         }
 
         return $slides;
+    }
+
+    /**
+     * @param  array<string, array{enabled: bool, account_name: string, account_number: string, qr_image: string, instructions: string}>  $fallback
+     * @return array<string, array{enabled: bool, account_name: string, account_number: string, qr_image: string, instructions: string}>
+     */
+    private function normalizeStoredManualPayments(mixed $raw, array $fallback): array
+    {
+        $source = is_array($raw) ? $raw : [];
+        $normalized = [];
+
+        foreach (['gcash', 'maya'] as $wallet) {
+            $base = $fallback[$wallet];
+            $entry = is_array($source[$wallet] ?? null) ? $source[$wallet] : [];
+            $qr = array_key_exists('qr_image', $entry) ? trim((string) ($entry['qr_image'] ?? '')) : $base['qr_image'];
+
+            $normalized[$wallet] = [
+                'enabled' => array_key_exists('enabled', $entry) ? (bool) $entry['enabled'] : (bool) $base['enabled'],
+                'account_name' => array_key_exists('account_name', $entry) ? trim((string) ($entry['account_name'] ?? '')) : $base['account_name'],
+                'account_number' => array_key_exists('account_number', $entry) ? trim((string) ($entry['account_number'] ?? '')) : $base['account_number'],
+                'qr_image' => self::isValidQrImage($qr) ? $qr : '',
+                'instructions' => array_key_exists('instructions', $entry) ? trim((string) ($entry['instructions'] ?? '')) : $base['instructions'],
+            ];
+        }
+
+        return $normalized;
     }
 
     private function cleanNumber(float|int|string $value): int|float

@@ -6,6 +6,7 @@ use App\Mail\OrderAdminAlertMail;
 use App\Mail\OrderMessageNotificationMail;
 use App\Mail\OrderPaidAdminMail;
 use App\Mail\OrderPaidCustomerMail;
+use App\Mail\OrderPaymentRejectedMail;
 use App\Mail\OrderStatusUpdatedMail;
 use App\Models\Order;
 use App\Models\OrderMessage;
@@ -32,7 +33,10 @@ use Throwable;
 
 class OrderService
 {
-    public function __construct(private readonly PayMongoService $payMongo) {}
+    public function __construct(
+        private readonly PayMongoService $payMongo,
+        private readonly SiteSettingService $siteSettings,
+    ) {}
 
     public function trackingUrl(Order $order): ?string
     {
@@ -85,7 +89,7 @@ class OrderService
      */
     public function paginate(array $filters): LengthAwarePaginator
     {
-        $query = Order::query()->with(['quotation.items', 'payments']);
+        $query = Order::query()->with(['quotation.items', 'payments.reviewer']);
 
         if ($filters['status'] ?? null) {
             $query->where('status', $filters['status']);
@@ -112,7 +116,7 @@ class OrderService
 
     public function findForAdmin(Order $order): Order
     {
-        return $order->load(['quotation.items', 'rfq', 'payments', 'messages']);
+        return $order->load(['quotation.items', 'rfq', 'payments.reviewer', 'messages']);
     }
 
     public function findForGuest(string $token): Order
@@ -590,7 +594,7 @@ class OrderService
             $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
 
             if ($nextStatus === 'Cancelled') {
-                if ($locked->payment_status !== 'Unpaid') {
+                if (in_array($locked->payment_status, ['Paid', 'Refunded'], true)) {
                     throw ValidationException::withMessages([
                         'status' => 'Paid orders cannot be cancelled directly.',
                     ]);
@@ -608,7 +612,7 @@ class OrderService
                     'cancel_reason' => ($cancelReason ?? '') === '' ? null : trim($cancelReason),
                 ])->save();
 
-                return $locked->refresh()->load(['quotation.items', 'rfq', 'payments', 'messages']);
+                return $locked->refresh()->load(['quotation.items', 'rfq', 'payments.reviewer', 'messages']);
             }
 
             if ($nextStatus === 'Refunded') {
@@ -632,7 +636,7 @@ class OrderService
                     'refund_reason' => $reason,
                 ])->save();
 
-                return $locked->refresh()->load(['quotation.items', 'rfq', 'payments', 'messages']);
+                return $locked->refresh()->load(['quotation.items', 'rfq', 'payments.reviewer', 'messages']);
             }
 
             $allowedNext = [
@@ -643,7 +647,7 @@ class OrderService
 
             if ($locked->payment_status !== 'Paid') {
                 throw ValidationException::withMessages([
-                    'status' => 'Full QR Ph payment must be verified before processing this order.',
+                    'status' => 'Full payment must be verified before processing this order.',
                 ]);
             }
 
@@ -675,7 +679,7 @@ class OrderService
 
             $locked->fill($updates)->save();
 
-            return $locked->refresh()->load(['quotation.items', 'rfq', 'payments', 'messages']);
+            return $locked->refresh()->load(['quotation.items', 'rfq', 'payments.reviewer', 'messages']);
         });
 
         if (in_array($transitioned->status, ['Packed', 'Dispatched', 'Completed', 'Refunded'], true)) {
@@ -800,6 +804,388 @@ class OrderService
         }
 
         return null;
+    }
+
+    /** @return array<int, mixed> */
+    public static function paymentProofRules(): array
+    {
+        return [
+            'required',
+            'file',
+            'max:8192',
+            function (string $attribute, mixed $value, Closure $fail): void {
+                if (! $value instanceof UploadedFile || ! $value->isValid()) {
+                    $fail('Upload a valid GCash/Maya receipt image (JPG, PNG, WebP, HEIC) or PDF up to 8 MB.');
+
+                    return;
+                }
+
+                if (self::detectPaymentProofFormat($value) === null) {
+                    $fail('Unsupported receipt file format. Upload a JPG, PNG, WebP, HEIC image, or PDF receipt up to 8 MB.');
+                }
+            },
+        ];
+    }
+
+    /** @return ?array{mime: string, ext: string} */
+    public static function detectPaymentProofFormat(UploadedFile $file): ?array
+    {
+        $realPath = $file->getRealPath();
+        if (! is_string($realPath) || $realPath === '' || ! is_readable($realPath)) {
+            return null;
+        }
+
+        $header = (string) file_get_contents($realPath, false, null, 0, 32);
+        if ($header === '') {
+            return null;
+        }
+
+        // Reject script/HTML payloads disguised as images or PDFs
+        $trimmedHead = ltrim($header);
+        if (str_starts_with($trimmedHead, '<?php') || str_starts_with(strtolower($trimmedHead), '<html') || str_starts_with(strtolower($trimmedHead), '<svg')) {
+            return null;
+        }
+
+        // Standard raster formats verified by getimagesize
+        $info = @getimagesize($realPath);
+        if ($info !== false) {
+            return match ($info['mime'] ?? '') {
+                'image/jpeg' => ['mime' => 'image/jpeg', 'ext' => 'jpg'],
+                'image/png' => ['mime' => 'image/png', 'ext' => 'png'],
+                'image/webp' => ['mime' => 'image/webp', 'ext' => 'webp'],
+                default => null,
+            };
+        }
+
+        // PDF e-receipts verified by %PDF- magic header
+        if (str_starts_with($header, '%PDF-')) {
+            return ['mime' => 'application/pdf', 'ext' => 'pdf'];
+        }
+
+        // iPhone / mobile HEIC & HEIF ISO-BMFF container brands
+        if (strlen($header) >= 12 && substr($header, 4, 4) === 'ftyp') {
+            $brand = strtolower(substr($header, 8, 4));
+            if (in_array($brand, ['heic', 'heix', 'hevc', 'hevx'], true)) {
+                return ['mime' => 'image/heic', 'ext' => 'heic'];
+            }
+            if (in_array($brand, ['mif1', 'msf1', 'heif'], true)) {
+                return ['mime' => 'image/heif', 'ext' => 'heif'];
+            }
+        }
+
+        // Fallback via PHP finfo magic bytes
+        if (class_exists(\finfo::class)) {
+            $finfo = new \finfo(FILEINFO_MIME_TYPE);
+            $detected = strtolower((string) $finfo->file($realPath));
+
+            return match ($detected) {
+                'image/jpeg' => ['mime' => 'image/jpeg', 'ext' => 'jpg'],
+                'image/png' => ['mime' => 'image/png', 'ext' => 'png'],
+                'image/webp' => ['mime' => 'image/webp', 'ext' => 'webp'],
+                'image/heic' => ['mime' => 'image/heic', 'ext' => 'heic'],
+                'image/heif' => ['mime' => 'image/heif', 'ext' => 'heif'],
+                'application/pdf' => ['mime' => 'application/pdf', 'ext' => 'pdf'],
+                default => null,
+            };
+        }
+
+        return null;
+    }
+
+    public function submitManualPayment(
+        string $token,
+        string $paymentMethod,
+        ?string $referenceNumber,
+        UploadedFile $proof,
+    ): Order {
+        $method = strtolower(trim($paymentMethod));
+        $manualSettings = $this->siteSettings->all()['manual_payments'] ?? [];
+        if (! in_array($method, OrderPayment::MANUAL_METHODS, true) || ! ($manualSettings[$method]['enabled'] ?? false)) {
+            throw ValidationException::withMessages([
+                'payment_method' => ucfirst($method).' payment is currently unavailable. Please choose an active payment method.',
+            ]);
+        }
+
+        $cleanRef = is_string($referenceNumber) ? trim($referenceNumber) : '';
+        $normalizedRef = $cleanRef !== '' ? strtoupper((string) preg_replace('/\s+/', '', $cleanRef)) : null;
+
+        $order = $this->findForGuest($token);
+
+        return Cache::lock("order:manual-payment:{$order->id}", 15)->block(5, function () use ($order, $method, $normalizedRef, $proof): Order {
+            $storedPath = null;
+
+            try {
+                $result = DB::transaction(function () use ($order, $method, $normalizedRef, $proof, &$storedPath): array {
+                    $locked = Order::query()
+                        ->with(['quotation.items', 'payments'])
+                        ->lockForUpdate()
+                        ->findOrFail($order->id);
+
+                    if ($locked->payment_status === 'Paid') {
+                        throw ValidationException::withMessages([
+                            'status' => 'This order has already been paid.',
+                        ]);
+                    }
+
+                    if ($locked->status !== 'Awaiting Payment') {
+                        throw ValidationException::withMessages([
+                            'status' => 'This order is no longer open for payment.',
+                        ]);
+                    }
+
+                    $hasPendingReview = $locked->payment_status === 'Under Review'
+                        || $locked->payments()->where('status', 'Under Review')->exists();
+
+                    if ($hasPendingReview) {
+                        throw ValidationException::withMessages([
+                            'status' => 'Your payment receipt is already under review. You can only upload again if an admin rejects it.',
+                        ]);
+                    }
+
+                    if ($normalizedRef !== null) {
+                        $duplicateExists = OrderPayment::query()
+                            ->where('order_id', '!=', $locked->id)
+                            ->whereIn('status', ['Under Review', 'Paid'])
+                            ->whereRaw('UPPER(reference_number) = ?', [$normalizedRef])
+                            ->exists();
+
+                        if ($duplicateExists) {
+                            throw ValidationException::withMessages([
+                                'reference_number' => 'This reference number has already been submitted on another order.',
+                            ]);
+                        }
+                    }
+
+                    $stored = $this->storePrivatePaymentProof($proof);
+                    $storedPath = $stored['path'];
+
+                    $payment = OrderPayment::query()->create([
+                        'order_id' => $locked->id,
+                        'provider' => 'manual',
+                        'payment_method' => $method,
+                        'status' => 'Under Review',
+                        'amount_centavos' => $locked->total_centavos,
+                        'reference_number' => $normalizedRef,
+                        'proof_path' => $stored['path'],
+                        'proof_mime' => $stored['mime'],
+                        'proof_original_name' => $stored['original_name'],
+                        'submitted_at' => now(),
+                    ]);
+
+                    $locked->fill([
+                        'payment_status' => 'Under Review',
+                    ])->save();
+
+                    return [
+                        'order' => $locked->refresh()->load(['quotation.items', 'payments', 'messages', 'review.items', 'review.order']),
+                        'payment' => $payment,
+                    ];
+                });
+            } catch (Throwable $exception) {
+                if ($storedPath !== null) {
+                    Storage::disk('local')->delete($storedPath);
+                }
+
+                throw $exception;
+            }
+
+            /** @var Order $updatedOrder */
+            $updatedOrder = $result['order'];
+            /** @var OrderPayment $submittedPayment */
+            $submittedPayment = $result['payment'];
+
+            $adminUrl = rtrim((string) config('app.admin_url', 'http://localhost:3001'), '/').'/orders/'.$updatedOrder->id;
+
+            foreach (User::activeAdminEmails() as $adminEmail) {
+                DeferredMail::send(
+                    $adminEmail,
+                    new OrderAdminAlertMail($updatedOrder, $adminUrl, 'payment_submitted', null, $submittedPayment),
+                    'Failed to send manual payment submission alert to admin.',
+                    ['order_id' => $updatedOrder->id, 'payment_id' => $submittedPayment->id, 'admin_email' => $adminEmail],
+                );
+            }
+
+            return $updatedOrder;
+        });
+    }
+
+    public function approveManualPayment(Order $order, OrderPayment $payment, User $admin): Order
+    {
+        $approvedOrder = DB::transaction(function () use ($order, $payment, $admin): Order {
+            $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $lockedPayment = OrderPayment::query()
+                ->where('id', $payment->id)
+                ->where('order_id', $lockedOrder->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($lockedPayment === null) {
+                throw (new ModelNotFoundException)->setModel(OrderPayment::class);
+            }
+
+            if ($lockedPayment->provider !== 'manual' || $lockedPayment->status !== 'Under Review') {
+                throw ValidationException::withMessages([
+                    'payment' => 'Only manual payment receipts currently under review can be approved.',
+                ]);
+            }
+
+            if ($lockedOrder->payment_status === 'Paid' || $lockedOrder->status !== 'Awaiting Payment') {
+                throw ValidationException::withMessages([
+                    'status' => 'This order is no longer awaiting payment approval.',
+                ]);
+            }
+
+            $now = now();
+            $lockedPayment->fill([
+                'status' => 'Paid',
+                'paid_at' => $now,
+                'reviewed_by' => $admin->id,
+                'reviewed_at' => $now,
+                'rejection_reason' => null,
+                'failure_reason' => null,
+            ])->save();
+
+            $lockedOrder->fill([
+                'payment_status' => 'Paid',
+                'status' => 'Processing',
+                'paid_centavos' => $lockedOrder->total_centavos,
+                'paid_at' => $now,
+            ])->save();
+
+            return $lockedOrder->refresh()->load(['quotation.items', 'rfq', 'payments.reviewer', 'messages']);
+        });
+
+        $this->notifyPaid($approvedOrder);
+
+        return $approvedOrder;
+    }
+
+    public function rejectManualPayment(Order $order, OrderPayment $payment, User $admin, string $reason): Order
+    {
+        $cleanReason = trim($reason);
+        if (mb_strlen($cleanReason) < 3) {
+            throw ValidationException::withMessages([
+                'reason' => 'Please enter a short reason explaining why the receipt was rejected.',
+            ]);
+        }
+
+        $result = DB::transaction(function () use ($order, $payment, $admin, $cleanReason): array {
+            $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $lockedPayment = OrderPayment::query()
+                ->where('id', $payment->id)
+                ->where('order_id', $lockedOrder->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($lockedPayment === null) {
+                throw (new ModelNotFoundException)->setModel(OrderPayment::class);
+            }
+
+            if ($lockedPayment->provider !== 'manual' || $lockedPayment->status !== 'Under Review') {
+                throw ValidationException::withMessages([
+                    'payment' => 'Only manual payment receipts currently under review can be rejected.',
+                ]);
+            }
+
+            if ($lockedOrder->payment_status === 'Paid') {
+                throw ValidationException::withMessages([
+                    'status' => 'Paid orders cannot have their payment proof rejected.',
+                ]);
+            }
+
+            $lockedPayment->fill([
+                'status' => 'Rejected',
+                'reviewed_by' => $admin->id,
+                'reviewed_at' => now(),
+                'rejection_reason' => $cleanReason,
+                'failure_reason' => $cleanReason,
+            ])->save();
+
+            $lockedOrder->fill([
+                'payment_status' => 'Rejected',
+            ])->save();
+
+            return [
+                'order' => $lockedOrder->refresh()->load(['quotation.items', 'rfq', 'payments.reviewer', 'messages']),
+                'payment' => $lockedPayment->refresh(),
+            ];
+        });
+
+        /** @var Order $updatedOrder */
+        $updatedOrder = $result['order'];
+        /** @var OrderPayment $rejectedPayment */
+        $rejectedPayment = $result['payment'];
+
+        $orderUrl = $this->trackingUrl($updatedOrder) ?? rtrim((string) config('app.frontend_url', 'http://localhost:3000'), '/');
+
+        DeferredMail::send(
+            $updatedOrder->customer_email,
+            new OrderPaymentRejectedMail($updatedOrder, $rejectedPayment, $orderUrl),
+            'Failed to send payment rejection email to customer.',
+            ['order_id' => $updatedOrder->id, 'payment_id' => $rejectedPayment->id],
+        );
+
+        return $updatedOrder;
+    }
+
+    public function resolveProofForAdmin(Order $order, OrderPayment $payment): OrderPayment
+    {
+        if ((int) $payment->order_id !== (int) $order->id || ! is_string($payment->proof_path) || $payment->proof_path === '') {
+            throw (new ModelNotFoundException)->setModel(OrderPayment::class);
+        }
+
+        if (! Storage::disk('local')->exists($payment->proof_path)) {
+            throw (new ModelNotFoundException)->setModel(OrderPayment::class);
+        }
+
+        return $payment;
+    }
+
+    public function resolveProofForGuest(string $token, int $paymentId): OrderPayment
+    {
+        $order = Order::query()
+            ->where('access_token_hash', hash('sha256', $token))
+            ->first();
+
+        if ($order === null) {
+            throw (new ModelNotFoundException)->setModel(Order::class);
+        }
+
+        $payment = OrderPayment::query()
+            ->where('id', $paymentId)
+            ->where('order_id', $order->id)
+            ->first();
+
+        if ($payment === null || ! is_string($payment->proof_path) || $payment->proof_path === '' || ! Storage::disk('local')->exists($payment->proof_path)) {
+            throw (new ModelNotFoundException)->setModel(OrderPayment::class);
+        }
+
+        return $payment;
+    }
+
+    /** @return array{path: string, mime: string, original_name: string} */
+    private function storePrivatePaymentProof(UploadedFile $file): array
+    {
+        $detected = self::detectPaymentProofFormat($file);
+        if ($detected === null) {
+            throw new RuntimeException('Unsupported payment proof MIME type.');
+        }
+
+        $filename = Str::random(40).'.'.$detected['ext'];
+        $stored = Storage::disk('local')->putFileAs('payment-proofs', $file, $filename);
+
+        if ($stored === false) {
+            throw new RuntimeException('Could not store uploaded payment proof.');
+        }
+
+        $rawOriginal = trim((string) basename($file->getClientOriginalName()));
+        $safeOriginal = preg_replace('/[^A-Za-z0-9._ -]/', '', $rawOriginal) ?: "receipt.{$detected['ext']}";
+
+        return [
+            'path' => $stored,
+            'mime' => $detected['mime'],
+            'original_name' => Str::limit($safeOriginal, 160, ''),
+        ];
     }
 
     private function storeMessageAttachment(UploadedFile $file): string

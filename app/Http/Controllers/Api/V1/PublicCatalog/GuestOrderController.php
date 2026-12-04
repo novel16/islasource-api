@@ -6,12 +6,16 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\Api\V1\Orders\OrderMessageResource;
 use App\Http\Resources\Api\V1\Orders\OrderReviewResource;
 use App\Http\Resources\Api\V1\PublicCatalog\PublicOrderResource;
+use App\Models\OrderPayment;
 use App\Services\OrderService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class GuestOrderController extends Controller
 {
@@ -61,6 +65,57 @@ class GuestOrderController extends Controller
                 'message' => 'We could not verify payment status right now. Please refresh shortly.',
             ], 502);
         }
+    }
+
+    public function submitManualPayment(Request $request, string $token): JsonResponse
+    {
+        $validated = validator(
+            [
+                'payment_method' => is_string($request->input('payment_method')) ? strtolower(trim($request->input('payment_method'))) : $request->input('payment_method'),
+                'reference_number' => is_string($request->input('reference_number')) ? trim($request->input('reference_number')) : $request->input('reference_number'),
+                'proof' => $request->file('proof'),
+            ],
+            [
+                'payment_method' => ['required', 'string', Rule::in(OrderPayment::MANUAL_METHODS)],
+                'reference_number' => ['nullable', 'string', 'max:80'],
+                'proof' => OrderService::paymentProofRules(),
+            ],
+        )->validate();
+
+        try {
+            $order = $this->orders->submitManualPayment(
+                $token,
+                (string) $validated['payment_method'],
+                $validated['reference_number'] ?? null,
+                $request->file('proof'),
+            );
+
+            return (new PublicOrderResource($order))->response()->setStatusCode(201);
+        } catch (ValidationException $exception) {
+            $errors = $exception->errors();
+            if (array_key_exists('status', $errors)) {
+                return response()->json([
+                    'message' => $exception->getMessage(),
+                    'errors' => $errors,
+                ], 409);
+            }
+
+            throw $exception;
+        }
+    }
+
+    public function showPaymentProof(string $token, int $payment): StreamedResponse
+    {
+        $resolved = $this->orders->resolveProofForGuest($token, $payment);
+        $mime = $resolved->proof_mime ?: 'application/octet-stream';
+        $filename = $resolved->proof_original_name ?: 'payment-receipt';
+
+        return Storage::disk('local')->response($resolved->proof_path, $filename, [
+            'Content-Type' => $mime,
+            'Content-Disposition' => 'inline; filename="'.$filename.'"',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store, max-age=0',
+        ]);
     }
 
     public function storeMessage(Request $request, string $token): JsonResponse

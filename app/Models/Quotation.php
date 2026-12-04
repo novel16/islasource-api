@@ -43,7 +43,7 @@ class Quotation extends Model
 
     public const int DEFAULT_DEPOSIT_PERCENT = 100;
 
-    public const string DEFAULT_TERMS = 'Full payment via QR Ph is required upon quotation acceptance before island sourcing begins.';
+    public const string DEFAULT_TERMS = 'Full payment via GCash or Maya is required upon quotation acceptance before island sourcing begins.';
 
     /** @return array<string, string> */
     protected function casts(): array

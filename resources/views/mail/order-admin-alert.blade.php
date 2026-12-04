@@ -12,6 +12,8 @@
                 <h1 style="margin:8px 0 0;font-size:20px;font-weight:700;">
                     @if($alertType === 'review')
                         New Buyer Review Submitted ({{ $order->reference }})
+                    @elseif($alertType === 'payment_submitted')
+                        Payment Receipt Awaiting Verification ({{ $order->reference }})
                     @else
                         Customer Confirmed Order Received ({{ $order->reference }})
                     @endif
@@ -26,6 +28,16 @@
                         <div><strong>Service:</strong> {{ $review->service_rating }} ★ · <strong>Packing:</strong> {{ $review->packing_rating }} ★</div>
                         <p style="margin:8px 0 0;">"{{ $review->comment }}"</p>
                     </div>
+                @elseif($alertType === 'payment_submitted' && $payment)
+                    <p style="margin:0 0 12px;"><strong>{{ $order->customer_name }}</strong> uploaded a <strong>{{ $walletLabel }}</strong> payment receipt for order <strong>{{ $order->reference }}</strong>.</p>
+                    <div style="margin:0 0 18px;padding:14px 16px;background:#f3f6f0;border-radius:8px;font-size:13px;">
+                        <div><strong>Expected Total:</strong> PHP {{ number_format($order->total_centavos / 100, 2) }}</div>
+                        <div><strong>Wallet:</strong> {{ $walletLabel }}</div>
+                        @if($payment->reference_number)
+                            <div><strong>Reference #:</strong> {{ $payment->reference_number }}</div>
+                        @endif
+                    </div>
+                    <p style="margin:0 0 18px;font-size:13px;color:#4f5e56;">Please verify the actual transfer inside your {{ $walletLabel }} app before approving.</p>
                 @else
                     <p style="margin:0 0 16px;"><strong>{{ $order->customer_name }}</strong> confirmed receiving and inspecting order <strong>{{ $order->reference }}</strong> ({{ $order->delivery_location }}). The order is now marked <strong>Completed</strong>.</p>
                 @endif

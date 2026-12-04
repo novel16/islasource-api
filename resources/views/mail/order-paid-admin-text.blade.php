@@ -1,6 +1,7 @@
-IslaSource Seafoods — Order Paid via QR Ph (Ready to Source)
+IslaSource Seafoods — Order Paid via {{ $paymentMethodLabel }} (Ready to Source)
 
 Order: {{ $order->reference }}
+Payment Method: {{ $paymentMethodLabel }} @if(! empty($paymentReference)) (Ref: {{ $paymentReference }}) @endif
 Amount Paid: {{ $formatPeso($order->paid_centavos) }}
 @if($paidAtManila)
 Paid At: {{ $paidAtManila }}

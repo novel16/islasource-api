@@ -81,6 +81,10 @@ Route::prefix('v1')->name('api.v1.')
                 ->where('token', '[A-Za-z0-9]{64}')->middleware('throttle:guest-action')->name('orders.checkout');
             Route::post('/orders/{token}/verify-payment', [GuestOrderController::class, 'verifyPayment'])
                 ->where('token', '[A-Za-z0-9]{64}')->middleware('throttle:guest-action')->name('orders.verify-payment');
+            Route::post('/orders/{token}/manual-payment', [GuestOrderController::class, 'submitManualPayment'])
+                ->where('token', '[A-Za-z0-9]{64}')->middleware('throttle:guest-action')->name('orders.manual-payment.store');
+            Route::get('/orders/{token}/payments/{payment}/proof', [GuestOrderController::class, 'showPaymentProof'])
+                ->where('token', '[A-Za-z0-9]{64}')->whereNumber('payment')->middleware('throttle:guest-read')->name('orders.payments.proof');
             Route::post('/orders/{token}/messages', [GuestOrderController::class, 'storeMessage'])
                 ->where('token', '[A-Za-z0-9]{64}')->middleware('throttle:guest-action')->name('orders.messages.store');
             Route::post('/orders/{token}/receive', [GuestOrderController::class, 'confirmReceived'])
@@ -131,6 +135,12 @@ Route::prefix('v1/admin')->name('api.v1.admin.')
         Route::patch('/orders/{order}', [AdminOrderController::class, 'update'])->whereNumber('order')->name('orders.update');
         Route::post('/orders/{order}/messages', [AdminOrderController::class, 'storeMessage'])
             ->whereNumber('order')->middleware('throttle:admin-heavy')->name('orders.messages.store');
+        Route::post('/orders/{order}/payments/{payment}/approve', [AdminOrderController::class, 'approvePayment'])
+            ->whereNumber('order')->whereNumber('payment')->middleware('throttle:admin-heavy')->name('orders.payments.approve');
+        Route::post('/orders/{order}/payments/{payment}/reject', [AdminOrderController::class, 'rejectPayment'])
+            ->whereNumber('order')->whereNumber('payment')->middleware('throttle:admin-heavy')->name('orders.payments.reject');
+        Route::get('/orders/{order}/payments/{payment}/proof', [AdminOrderController::class, 'showPaymentProof'])
+            ->whereNumber('order')->whereNumber('payment')->name('orders.payments.proof');
         Route::get('/reviews', [AdminOrderReviewController::class, 'index'])->name('reviews.index');
         Route::patch('/reviews/{orderReview}', [AdminOrderReviewController::class, 'update'])
             ->whereNumber('orderReview')->name('reviews.update');

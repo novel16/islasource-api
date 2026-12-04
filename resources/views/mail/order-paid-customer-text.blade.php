@@ -2,7 +2,7 @@ IslaSource Seafoods — Payment Confirmed
 
 Hi {{ $order->customer_name }},
 
-We received your full payment of {{ $formatPeso($order->paid_centavos) }} via PayMongo QR Ph for order {{ $order->reference }}@if($paidAtManila) on {{ $paidAtManila }}@endif.
+We confirmed your full payment of {{ $formatPeso($order->paid_centavos) }} via {{ $paymentMethodLabel }} @if(! empty($paymentReference)) (Ref: {{ $paymentReference }}) @endif for order {{ $order->reference }} @if($paidAtManila) on {{ $paidAtManila }} @endif.
 
 Delivery location: {{ $order->delivery_location }}
 

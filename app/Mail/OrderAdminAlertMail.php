@@ -3,6 +3,7 @@
 namespace App\Mail;
 
 use App\Models\Order;
+use App\Models\OrderPayment;
 use App\Models\OrderReview;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -25,15 +26,18 @@ class OrderAdminAlertMail extends Mailable implements ShouldQueue
         public string $adminUrl,
         public string $alertType,
         public ?OrderReview $review = null,
+        public ?OrderPayment $payment = null,
     ) {
         $this->afterCommit();
     }
 
     public function envelope(): Envelope
     {
-        $subject = $this->alertType === 'review'
-            ? "[IslaSource Admin] New Customer Review (Pending) on {$this->order->reference}"
-            : "[IslaSource Admin] Customer Confirmed Order Received ({$this->order->reference})";
+        $subject = match ($this->alertType) {
+            'review' => "[IslaSource Admin] New Customer Review (Pending) on {$this->order->reference}",
+            'payment_submitted' => "[IslaSource Admin] Payment Receipt Submitted for Verification ({$this->order->reference})",
+            default => "[IslaSource Admin] Customer Confirmed Order Received ({$this->order->reference})",
+        };
 
         return new Envelope(subject: $subject);
     }
@@ -50,6 +54,8 @@ class OrderAdminAlertMail extends Mailable implements ShouldQueue
                 'adminUrl' => $this->adminUrl,
                 'alertType' => $this->alertType,
                 'review' => $this->review,
+                'payment' => $this->payment,
+                'walletLabel' => $this->payment ? OrderPayment::methodLabel($this->payment->payment_method) : 'Manual Payment',
             ],
         );
     }

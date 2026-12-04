@@ -11,15 +11,15 @@
             <td style="padding:24px 28px;background:#1e4d40;color:#ffffff;">
                 <div style="font-size:12px;letter-spacing:1.4px;text-transform:uppercase;opacity:0.85;">IslaSource Seafoods · Payment Receipt</div>
                 <h1 style="margin:8px 0 0;font-size:22px;font-weight:700;">Your Payment Is Confirmed</h1>
-                <p style="margin:6px 0 0;font-size:13px;opacity:0.9;">Order {{ $order->reference }} · Paid via QR Ph</p>
+                <p style="margin:6px 0 0;font-size:13px;opacity:0.9;">Order {{ $order->reference }} · Paid via {{ $paymentMethodLabel }}</p>
             </td>
         </tr>
         <tr>
             <td style="padding:24px 28px;">
                 <p style="margin:0 0 14px;">Hi {{ $order->customer_name }},</p>
                 <p style="margin:0 0 18px;color:#4a5a52;">
-                    Thank you! We received your full payment of <strong>{{ $formatPeso($order->paid_centavos) }}</strong> via PayMongo QR Ph
-                    @if($paidAtManila) on {{ $paidAtManila }}@endif.
+                    Thank you! We confirmed your full payment of <strong>{{ $formatPeso($order->paid_centavos) }}</strong> via <strong>{{ $paymentMethodLabel }}</strong> @if(! empty($paymentReference)) (Ref: {{ $paymentReference }}) @endif
+                    @if($paidAtManila) on {{ $paidAtManila }} @endif.
                     Our team will now begin sourcing and preparing your seafood order for delivery to <strong>{{ $order->delivery_location }}</strong>.
                 </p>
 
@@ -52,7 +52,7 @@
                         <td style="text-align:right;">{{ $order->delivery_centavos > 0 ? $formatPeso($order->delivery_centavos) : 'Free' }}</td>
                     </tr>
                     <tr>
-                        <td style="padding-top:10px;border-top:1px solid #dfe5da;font-weight:700;font-size:16px;">Total Paid (QR Ph)</td>
+                        <td style="padding-top:10px;border-top:1px solid #dfe5da;font-weight:700;font-size:16px;">Total Paid ({{ $paymentMethodLabel }})</td>
                         <td style="padding-top:10px;border-top:1px solid #dfe5da;text-align:right;font-weight:700;font-size:16px;color:#1e4d40;">{{ $formatPeso($order->paid_centavos) }}</td>
                     </tr>
                 </table>

@@ -349,7 +349,7 @@ class AssistantTools
             'requested_delivery_date' => $order->requested_delivery_date?->format('Y-m-d'),
             'confirmed_delivery_date' => $order->confirmed_delivery_date?->format('Y-m-d'),
             'total_php' => 'PHP '.number_format($order->total_centavos / 100, 2),
-            'next_step_note' => 'Use the private order link sent to your email inbox to pay via QR Ph, message Admin, or click Confirm Order Received once claimed.',
+            'next_step_note' => 'Use the private order link sent to your email inbox to proceed to payment (GCash / Maya), message Admin, or click Confirm Order Received once claimed.',
         ];
 
         if (in_array($order->status, ['Dispatched', 'Completed'], true)) {

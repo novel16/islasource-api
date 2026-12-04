@@ -39,6 +39,8 @@ class Order extends Model
 
     public const array PAYMENT_STATUSES = [
         'Unpaid',
+        'Under Review',
+        'Rejected',
         'Paid',
         'Refunded',
     ];
