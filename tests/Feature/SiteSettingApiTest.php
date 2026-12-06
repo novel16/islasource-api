@@ -29,6 +29,8 @@ it('exposes only public storefront settings on GET /api/v1/site-settings and hid
     $response = $this->getJson('/api/v1/site-settings')
         ->assertOk()
         ->assertJsonPath('data.business_name', 'IslaSource Seafoods')
+        ->assertJsonPath('data.contact_email', 'islasource.support@gmail.com')
+        ->assertJsonPath('data.contact_phone', '09924028116')
         ->assertJsonPath('data.island_min_kg', 3)
         ->assertJsonPath('data.cebu_min_kg', 5)
         ->assertJsonPath('data.homepage.hero_image', '/images/hero-seafood.jpg');
