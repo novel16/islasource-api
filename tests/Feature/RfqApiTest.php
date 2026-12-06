@@ -285,7 +285,7 @@ it('emails the customer with their reference number and notifies only active adm
         'email' => 'maia@example.com',
         'phone' => '+63 917 555 0148',
         'location' => 'Cebu City, Cebu',
-        'requested_delivery_date' => '2026-12-05',
+        'requested_delivery_date' => now()->addDays(5)->toDateString(),
         'notes' => 'Please pack per 1 kg.',
         'terms_accepted' => true,
         'verification_code' => $code,
