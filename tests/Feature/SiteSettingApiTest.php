@@ -4,6 +4,7 @@ use App\Models\Rfq;
 use App\Models\RfqItem;
 use App\Models\User;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 
 uses(LazilyRefreshDatabase::class);
 
@@ -239,4 +240,48 @@ it('persists validated homepage hero_slides up to 5 slides, syncs slide 1 to her
         ->assertOk()
         ->assertJsonCount(3, 'data.homepage.hero_slides')
         ->assertJsonPath('data.homepage.hero_slides.0.image', '/storage/products/banner_slide_01.webp');
+});
+
+it('downloads enabled GCash and Maya QR images as attachments with matching extensions and rejects disabled or invalid wallets', function () {
+    Storage::fake('public');
+    Storage::disk('public')->put('products/gcash_qr_demo.jpg', 'fake-jpeg-qr-bytes');
+    Storage::disk('public')->put('products/maya_qr_demo.png', 'fake-png-qr-bytes');
+
+    $token = settingsAdminToken();
+    $payload = $this->withToken($token)->getJson('/api/v1/admin/settings')->assertOk()->json('data');
+    $payload['manual_payments']['gcash']['enabled'] = true;
+    $payload['manual_payments']['gcash']['qr_image'] = '/storage/products/gcash_qr_demo.jpg';
+    $payload['manual_payments']['maya']['enabled'] = false;
+    $payload['manual_payments']['maya']['qr_image'] = '/storage/products/maya_qr_demo.png';
+
+    $this->withToken($token)->putJson('/api/v1/admin/settings', $payload)->assertOk();
+
+    $gcash = $this->get('/api/v1/site-settings/payment-qr/gcash')
+        ->assertOk()
+        ->assertHeader('Content-Type', 'image/jpeg')
+        ->assertHeader('X-Content-Type-Options', 'nosniff');
+
+    expect((string) $gcash->headers->get('Content-Disposition'))
+        ->toContain('attachment')
+        ->toContain('islasource-gcash-qr.jpg');
+    expect($gcash->streamedContent())->toBe('fake-jpeg-qr-bytes');
+
+    // Disabled wallet must return 404
+    $this->get('/api/v1/site-settings/payment-qr/maya')->assertNotFound();
+
+    // Unknown wallet slug must return 404
+    $this->get('/api/v1/site-settings/payment-qr/paypal')->assertNotFound();
+
+    // Enabling Maya makes its PNG attachment downloadable with matching .png filename
+    $payload['manual_payments']['maya']['enabled'] = true;
+    $this->withToken($token)->putJson('/api/v1/admin/settings', $payload)->assertOk();
+
+    $maya = $this->get('/api/v1/site-settings/payment-qr/maya')
+        ->assertOk()
+        ->assertHeader('Content-Type', 'image/png');
+
+    expect((string) $maya->headers->get('Content-Disposition'))
+        ->toContain('attachment')
+        ->toContain('islasource-maya-qr.png');
+    expect($maya->streamedContent())->toBe('fake-png-qr-bytes');
 });

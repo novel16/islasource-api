@@ -49,6 +49,9 @@ Route::prefix('v1')->name('api.v1.')
     ->group(function (): void {
         Route::middleware([CachePublicResponse::class, 'throttle:public-catalog'])->group(function (): void {
             Route::get('/site-settings', [PublicSiteSettingController::class, 'show'])->name('site-settings.show');
+            Route::get('/site-settings/payment-qr/{wallet}', [PublicSiteSettingController::class, 'downloadPaymentQr'])
+                ->whereIn('wallet', ['gcash', 'maya'])
+                ->name('site-settings.payment-qr.download');
             Route::get('/seafood', [PublicProductController::class, 'index'])->name('seafood.index');
             Route::get('/seafood/{slug}', [PublicProductController::class, 'show'])
                 ->where('slug', '[a-z0-9-]+')->name('seafood.show');
